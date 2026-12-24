@@ -1,5 +1,6 @@
 {
   "bundle": {
-    "resources": { "bin/sessionglow-cli.exe": "sessionglow-cli.exe" }
+    "resources": { "bin/sessionglow-cli.exe": "sessionglow-cli.new.exe" },
+    "windows": { "nsis": { "installerHooks": "installer.nsh" } }
   }
 }
