@@ -255,7 +255,9 @@ The steps themselves are fixed; only the delays and the sound repeat are setting
 
 Off by default (`hue.glow_on_change`; Lamps, "For all lamps"). The Room's burst on the real lamps: when a session changes its state, the lamps that follow it dim to a quarter (0.5 s), swell to the brightness limit (1 s) and fade back to what they showed (1.8 s), in the colour of the session's **new** state, whatever effect the shown state has. So a session that finishes glows green although another one keeps the lamps blue.
 
-Tool calls glow too, as in the Room (the switches between `thinking` and `working`). They come quickly, so they never cut a running glow short: one that arrives during a glow is skipped. Any other change starts its own glow at once. No glow for: `idle`, a disabled state, a preview, while paused or in quiet hours, and, while the lamps wait for the user, any change that does not wait for the user too. The rule is `Daemon::glow`, the look `hue::sink::Driver::glow`; outputs are told through `Sink::glow`. Built for the lamps that use the Hue driver (Hue, IKEA, Home Assistant); WLED, LIFX, Govee and Nanoleaf ignore it.
+Tool calls glow too, as in the Room (the switches between `thinking` and `working`). They come quickly, so they never cut a running glow short: one that arrives during a glow is skipped. Any other change starts its own glow at once. No glow for: `idle`, a disabled state, a preview, while paused or in quiet hours, and, while the lamps wait for the user, any change that does not wait for the user too. The rule is `Daemon::glow`, the look `sink::Glow`; outputs are told through `Sink::glow`. A lamp that shows a state in its own colour (`keep`) swells in brightness only.
+
+The steps are shared by all lamp drivers (`sink::Glow`). WLED, LIFX and Nanoleaf fade by themselves; Nanoleaf only in whole seconds, so its glow takes 4 s. Govee's LAN API cannot fade: its lamps jump between the three steps. An effect the device runs itself (WLED, LIFX, Nanoleaf) is started again afterwards. Tested against mocks for these four, not yet with real devices.
 
 ### Finished stays lit until seen
 
@@ -442,7 +444,8 @@ color = "#2D6BFF"
 [states.done]
 color = "#2DFF6B"
 hold_seconds = 30
-sound = "chime"                 # none (default), ping, chime, alert, marimba or glow
+sound = "chime"                 # none (default), ping, chime, alert, marimba, glow or own
+sound_file = "ding.mp3"        # for "own": the name of the chosen file
 
 [aggregation]
 mode = "priority"   # or "per-project"

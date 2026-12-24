@@ -21,10 +21,10 @@ With several sessions, the lamps show the most urgent state. You can also give a
 Everything here is off until you switch it on.
 
 - **On this PC's screen:** the edges glow, a thin bar appears at the top, or a small lamp sits in the corner. The taskbar button can flash too.
-- **Sounds** for each state.
+- **Sounds** for each state: five built in, or your own WAV or MP3 file.
 - **More insistent while you are needed:** after 2 minutes the lamps pulse faster and brighter, and after 10 more they blink. You set the delays.
 - **Finished stays lit until seen:** if you were away, the green waits for you, for at most an hour by default.
-- **Glow up on a change:** the lamps swell once when a session changes, in its new colour. Hue, IKEA and Home Assistant only.
+- **Glow up on a change:** the lamps swell once when a session changes, in its new colour. Govee lamps cannot fade, so they jump.
 - **Quiet hours,** when your lamps are left alone.
 - **Claude usage:** how full the context and your limits are, on the Sessions screen.
 

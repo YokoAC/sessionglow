@@ -1,7 +1,7 @@
 <script lang="ts">
   import { call, message } from './api'
   import { app, reload } from './store.svelte'
-  import { EFFECTS, SOUNDS, STATES, waitsForUser, type Escalation, type StateName, type StateSettings } from './types'
+  import { EFFECTS, SOUNDS, STATES, waitsForUser, type Escalation, type Sound, type StateName, type StateSettings } from './types'
 
   const snap = $derived(app.snap!)
 
@@ -80,6 +80,32 @@
       error = message(e)
     }
     setTimeout(() => (previewing = false), 4000)
+  }
+
+  // Choosing a sound plays it. "Own file" asks for the file the first time.
+  async function chooseSound(sound: Sound) {
+    if (sound === 'own' && !cur.sound_file) return pickSound()
+    patch({ sound })
+    await save('play_sound', { name: selected, sound, file: cur.sound_file })
+  }
+
+  async function pickSound() {
+    const name = selected
+    try {
+      const file = await call<string | null>('pick_sound', { name })
+      if (!file) return
+      selected = name // the copy belongs to this state
+      patch({ sound: 'own', sound_file: file })
+      try {
+        await call('play_sound', { name, sound: 'own', file })
+        error = ''
+      } catch (e) {
+        patch({ sound: 'none', sound_file: null })
+        error = message(e)
+      }
+    } catch (e) {
+      error = message(e)
+    }
   }
 
   async function save(cmd: string, args: Record<string, unknown>) {
@@ -249,13 +275,17 @@
             <button
               class="pill"
               aria-pressed={cur.sound === s.key}
-              onclick={() => {
-                patch({ sound: s.key })
-                call('play_sound', { sound: s.key })
-              }}>{s.name}</button
+              onclick={() => chooseSound(s.key)}>{s.name}</button
             >
           {/each}
         </div>
+        {#if cur.sound === 'own' && cur.sound_file}
+          <div class="line own">
+            <span class="file">{cur.sound_file}</span>
+            <button class="btn" onclick={pickSound}>Choose another file</button>
+          </div>
+          <span class="small muted">SessionGlow keeps its own copy and plays the first 10 seconds.</span>
+        {/if}
         <span class="small muted">Plays once when the lamps switch to this state, also when the state is off for the lamps.</span>
       </div>
 
@@ -477,6 +507,15 @@
   .custom:focus-within {
     outline: 2px solid var(--text);
     outline-offset: 2px;
+  }
+
+  .own {
+    align-items: center;
+  }
+
+  .file {
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
 
   .keep {

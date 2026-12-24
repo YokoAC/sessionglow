@@ -1,7 +1,7 @@
 export type StateName = 'thinking' | 'working' | 'compacting' | 'needs_input' | 'plan_ready' | 'done' | 'error' | 'rate_limited'
 export type Effect = 'steady' | 'pulse' | 'blink' | 'flash_once'
 export type Speed = 'slow' | 'medium' | 'fast'
-export type Sound = 'none' | 'ping' | 'chime' | 'alert' | 'marimba' | 'glow'
+export type Sound = 'none' | 'ping' | 'chime' | 'alert' | 'marimba' | 'glow' | 'own'
 
 export interface StateSettings {
   enabled: boolean
@@ -13,6 +13,8 @@ export interface StateSettings {
   hold_seconds: number
   /** Played when the lamps switch to this state. */
   sound: Sound
+  /** Name of the chosen file, for the sound `own`. */
+  sound_file: string | null
 }
 
 export type AgentName = 'claude' | 'codex' | 'opencode' | 'copilot' | 'gemini' | 'kiro' | 'pi' | 'grok' | 'cursor' | 'antigravity' | 'droid' | 'qwen'
@@ -265,6 +267,7 @@ export const SOUNDS: { key: Sound; name: string }[] = [
   { key: 'alert', name: 'Alert' },
   { key: 'marimba', name: 'Marimba' },
   { key: 'glow', name: 'Glow' },
+  { key: 'own', name: 'Own file' },
 ]
 
 /** The session cannot go on before the user answers. */

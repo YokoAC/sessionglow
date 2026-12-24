@@ -16,7 +16,7 @@ use sessionglow_core::daemon::Status;
 use sessionglow_core::homeassistant;
 use sessionglow_core::hue::{self, HueError, HueHandle, Pairing, discovery};
 use sessionglow_core::lifx;
-use sessionglow_core::sound::Sound;
+use sessionglow_core::sound::{self, Sound};
 use sessionglow_core::wled;
 use sessionglow_core::{Agent, Daemon, Output, Sink, State, intake};
 use tauri::image::Image;
@@ -117,6 +117,7 @@ fn main() {
             set_escalation,
             set_done_until_seen,
             play_sound,
+            pick_sound,
             ha_status,
             ha_is_local,
             ha_connect,
@@ -353,15 +354,7 @@ impl Sink for SoundSink {
         let app = self.0.clone();
         // Same rule as the tray: never wait under the daemon lock.
         let _ = self.0.run_on_main_thread(move || {
-            let shared = shared(&app);
-            let sound = shared
-                .config
-                .lock()
-                .unwrap()
-                .states
-                .get(state)
-                .map(|s| s.sound);
-            play(sound.unwrap_or(Sound::None));
+            play_state(&app, state);
         });
     }
     fn restore(&mut self) {}
@@ -370,40 +363,91 @@ impl Sink for SoundSink {
     fn escalate(&mut self, level: u8) {
         let (app, state) = (self.0.clone(), self.1);
         let _ = self.0.run_on_main_thread(move || {
-            let shared = shared(&app);
-            let config = shared.config.lock().unwrap();
-            if level > 0 && config.escalation.repeat_sound {
-                play(config.states.get(state).map_or(Sound::None, |s| s.sound));
+            let repeat = shared(&app).config.lock().unwrap().escalation.repeat_sound;
+            if level > 0 && repeat {
+                play_state(&app, state);
             }
         });
     }
 }
 
-/// Start a sound and return at once. A sound still playing is cut off.
-// shortcut: Windows only; other systems stay silent until someone needs them.
-fn play(sound: Sound) {
-    #[cfg(windows)]
+/// Plays what is chosen for `state`. Main thread only, as `play`.
+fn play_state(app: &AppHandle, state: State) {
+    let settings = shared(app)
+        .config
+        .lock()
+        .unwrap()
+        .states
+        .get(state)
+        .cloned();
+    if let Some(s) = settings
+        && let Err(e) = play(state, s.sound, s.sound_file.as_deref())
     {
-        use std::sync::OnceLock;
-        #[link(name = "winmm")]
-        unsafe extern "system" {
-            fn PlaySoundW(sound: *const u8, module: *const u8, flags: u32) -> i32;
-        }
-        const ASYNC_NODEFAULT_MEMORY: u32 = 0x1 | 0x2 | 0x4;
-        // Windows reads the buffer while it plays, so the buffers live forever.
-        static WAVS: OnceLock<[Option<Vec<u8>>; 5]> = OnceLock::new();
-        let wavs = WAVS.get_or_init(|| Sound::AUDIBLE.map(Sound::wav));
-        let Some(index) = Sound::AUDIBLE.iter().position(|s| *s == sound) else {
-            return;
-        };
-        if let Some(wav) = &wavs[index] {
-            // SAFETY: `wav` is a complete WAV image that is never freed, which
-            // is what SND_MEMORY with SND_ASYNC requires.
-            unsafe { PlaySoundW(wav.as_ptr(), std::ptr::null(), ASYNC_NODEFAULT_MEMORY) };
-        }
+        eprintln!("sound: {e}");
     }
-    #[cfg(not(windows))]
-    let _ = sound;
+}
+
+/// The copies of the user's own sound files.
+fn sounds_dir() -> std::path::PathBuf {
+    config::config_dir().join("sounds")
+}
+
+/// Start a sound and return at once. A sound still playing is cut off, and one of
+/// the user's own ends after 10 seconds. Main thread only: Windows ties an open file
+/// to the thread that opened it.
+// shortcut: Windows only; other systems stay silent until someone needs them.
+#[cfg(windows)]
+fn play(state: State, sound: Sound, file: Option<&str>) -> Reply<()> {
+    use std::ptr::{null, null_mut};
+    use std::sync::OnceLock;
+    #[link(name = "winmm")]
+    unsafe extern "system" {
+        fn PlaySoundW(sound: *const u8, module: *const u8, flags: u32) -> i32;
+        fn mciSendStringW(command: *const u16, reply: *mut u16, size: u32, window: *mut u8) -> u32;
+    }
+    const ASYNC_NODEFAULT_MEMORY: u32 = 0x1 | 0x2 | 0x4;
+    let mci = |command: &str| {
+        let wide: Vec<u16> = command.encode_utf16().chain([0]).collect();
+        // SAFETY: `wide` ends with a zero and outlives the call; no reply is asked for.
+        unsafe { mciSendStringW(wide.as_ptr(), null_mut(), 0, null_mut()) == 0 }
+    };
+    mci("close sessionglow");
+    // SAFETY: no sound given means: stop the one that plays.
+    unsafe { PlaySoundW(null(), null(), 0) };
+
+    if sound == Sound::Own {
+        let path = file
+            .and_then(|name| sound::own_file(&sounds_dir(), state, name))
+            .filter(|path| path.exists())
+            .ok_or("The sound file is missing. Choose it again.")?;
+        let wav = path.extension().is_some_and(|e| e == "wav");
+        let kind = if wav { "waveaudio" } else { "mpegvideo" };
+        let started = mci(&format!(
+            "open \"{}\" type {kind} alias sessionglow",
+            path.display()
+        )) && mci("set sessionglow time format milliseconds")
+            // Refused when the file is shorter than that: then all of it.
+            && (mci("play sessionglow from 0 to 10000") || mci("play sessionglow"));
+        return started
+            .then_some(())
+            .ok_or_else(|| "Windows cannot play this file. Choose another one.".into());
+    }
+
+    // Windows reads the buffer while it plays, so the buffers live forever.
+    static WAVS: OnceLock<[Option<Vec<u8>>; 5]> = OnceLock::new();
+    let wavs = WAVS.get_or_init(|| Sound::AUDIBLE.map(Sound::wav));
+    let index = Sound::AUDIBLE.iter().position(|s| *s == sound);
+    if let Some(wav) = index.and_then(|index| wavs[index].as_ref()) {
+        // SAFETY: `wav` is a complete WAV image that is never freed, which
+        // is what SND_MEMORY with SND_ASYNC requires.
+        unsafe { PlaySoundW(wav.as_ptr(), null(), ASYNC_NODEFAULT_MEMORY) };
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn play(_state: State, _sound: Sound, _file: Option<&str>) -> Reply<()> {
+    Ok(())
 }
 
 fn label(state: State) -> &'static str {
@@ -601,7 +645,9 @@ fn set_state(app: AppHandle, name: State, settings: StateSettings) -> Reply<()> 
 fn reset_state(app: AppHandle, name: State) -> Reply<()> {
     let default = States::default().get(name).cloned();
     let settings = default.ok_or("idle has no settings")?;
-    set_state(app, name, settings)
+    set_state(app, name, settings)?;
+    sound::forget(&sounds_dir(), name);
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -855,8 +901,29 @@ fn hooks_uninstall(agent: Agent) -> Reply<()> {
 
 /// Let the user hear a sound while choosing it.
 #[tauri::command]
-fn play_sound(sound: Sound) {
-    play(sound);
+fn play_sound(name: State, sound: Sound, file: Option<String>) -> Reply<()> {
+    play(name, sound, file.as_deref())
+}
+
+/// Ask for a sound file and copy it for this state; `None` when cancelled.
+#[tauri::command]
+async fn pick_sound(app: AppHandle, name: State) -> Reply<Option<String>> {
+    blocking(move || {
+        let dialog = app.dialog().file().add_filter("Sound", &["wav", "mp3"]);
+        let Some(file) = dialog.blocking_pick_file() else {
+            return Ok(None);
+        };
+        let file = file.into_path().map_err(|e| e.to_string())?;
+        // The current copy cannot be replaced while it plays.
+        let (stopped, wait) = std::sync::mpsc::channel();
+        let _ = app.run_on_main_thread(move || {
+            let _ = play(name, Sound::None, None);
+            let _ = stopped.send(());
+        });
+        let _ = wait.recv();
+        sound::adopt(&sounds_dir(), name, &file).map(Some)
+    })
+    .await
 }
 
 #[tauri::command]

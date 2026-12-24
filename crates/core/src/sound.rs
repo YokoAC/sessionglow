@@ -1,7 +1,12 @@
-//! Short notification sounds, synthesised here so the app ships no audio files.
-//! Playing them is the shell's job; this module only makes the WAV bytes.
+//! Short notification sounds, synthesised here so the app ships no audio files, and
+//! the user's own files. Playing them is the shell's job; this module only makes the
+//! WAV bytes and keeps the files.
+
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+
+use crate::session::State;
 
 /// The sound a state plays when the outputs switch to it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -19,6 +24,43 @@ pub enum Sound {
     Marimba,
     /// A soft chord that swells and fades.
     Glow,
+    /// A file the user chose (`own_file`).
+    Own,
+}
+
+/// Larger than any notification sound; keeps whole albums out of the settings folder.
+const MAX_BYTES: u64 = 10 * 1024 * 1024;
+
+const FORMATS: [&str; 2] = ["wav", "mp3"];
+
+/// Where the copy of a state's own sound is. `name` is the chosen file's name: only
+/// its ending counts, so nothing in the config can point elsewhere.
+pub fn own_file(dir: &Path, state: State, name: &str) -> Option<PathBuf> {
+    let ending = Path::new(name).extension()?.to_str()?.to_lowercase();
+    let known = FORMATS.contains(&ending.as_str());
+    known.then(|| dir.join(format!("{}.{ending}", state.as_str())))
+}
+
+/// Copy the user's file into `dir`, so moving or deleting the original does no harm.
+/// Returns its name, for `StateSettings::sound_file`.
+pub fn adopt(dir: &Path, state: State, file: &Path) -> Result<String, String> {
+    let name = file.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let copy = own_file(dir, state, name).ok_or("Choose a WAV or MP3 file.")?;
+    let unreadable = |e| format!("The file could not be copied: {e}");
+    if std::fs::metadata(file).map_err(unreadable)?.len() > MAX_BYTES {
+        return Err("This file is larger than 10 MB. Choose a shorter sound.".into());
+    }
+    let bytes = std::fs::read(file).map_err(unreadable)?;
+    forget(dir, state);
+    crate::config::write_private(&copy, &bytes).map_err(unreadable)?;
+    Ok(name.to_owned())
+}
+
+/// Delete the copy of a state's own sound, if there is one.
+pub fn forget(dir: &Path, state: State) {
+    for ending in FORMATS {
+        let _ = std::fs::remove_file(dir.join(format!("{}.{ending}", state.as_str())));
+    }
 }
 
 const RATE: u32 = 44_100;
@@ -59,7 +101,7 @@ const PAD: Voice = (
 type Note = (f64, f64, f64);
 
 impl Sound {
-    /// Every sound that can be heard, in the order the settings offer them.
+    /// Every sound made here, in the order the settings offer them.
     pub const AUDIBLE: [Sound; 5] = [
         Sound::Ping,
         Sound::Chime,
@@ -71,7 +113,7 @@ impl Sound {
     /// Voice, length in seconds, peak level (1.0 = full scale) and notes.
     fn score(self) -> Option<(Voice, f64, f64, &'static [Note])> {
         Some(match self {
-            Sound::None => return None,
+            Sound::None | Sound::Own => return None,
             // E6 over a quiet E5.
             Sound::Ping => (GLASS, 0.9, 0.4, &[(1318.51, 0.0, 1.0), (659.26, 0.0, 0.35)]),
             // D major, rising: D5, F#5, A5.
@@ -105,7 +147,7 @@ impl Sound {
         })
     }
 
-    /// The sound as a 16-bit mono WAV file; `None` for no sound.
+    /// The sound as a 16-bit mono WAV file; `None` for no sound or the user's own.
     pub fn wav(self) -> Option<Vec<u8>> {
         use std::f64::consts::{PI, TAU};
         let ((attack, partials), seconds, peak, notes) = self.score()?;
@@ -159,10 +201,48 @@ mod tests {
 
     #[test]
     fn the_names_in_existing_config_files_still_parse() {
-        for name in ["none", "ping", "chime", "alert", "marimba", "glow"] {
+        for name in ["none", "ping", "chime", "alert", "marimba", "glow", "own"] {
             let sound: Sound = serde_json::from_str(&format!("\"{name}\"")).unwrap();
             assert_eq!(sound == Sound::None, name == "none");
         }
+    }
+
+    #[test]
+    fn an_own_file_is_copied_replaced_and_forgotten() {
+        let base = std::env::temp_dir().join(format!("sessionglow-sound-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let dir = base.join("sounds");
+        let (ding, dong, text) = (
+            base.join("Ding.WAV"),
+            base.join("dong.mp3"),
+            base.join("x.txt"),
+        );
+        std::fs::write(&ding, "ding").unwrap();
+        std::fs::write(&dong, "dong").unwrap();
+        std::fs::write(&text, "x").unwrap();
+
+        assert_eq!(adopt(&dir, State::Done, &ding).unwrap(), "Ding.WAV");
+        let copy = own_file(&dir, State::Done, "Ding.WAV").unwrap();
+        assert_eq!(std::fs::read(&copy).unwrap(), b"ding");
+        // Refused files leave the chosen one alone.
+        assert!(adopt(&dir, State::Done, &text).is_err());
+        assert!(adopt(&dir, State::Done, &base.join("gone.wav")).is_err());
+        let big = std::fs::File::create(base.join("big.wav")).unwrap();
+        big.set_len(MAX_BYTES + 1).unwrap();
+        assert!(adopt(&dir, State::Done, &base.join("big.wav")).is_err());
+        assert!(copy.exists());
+
+        adopt(&dir, State::Done, &dong).unwrap();
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "replaced");
+        forget(&dir, State::Done);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(&base);
+
+        // A name from the config cannot lead out of the folder.
+        let odd = own_file(&dir, State::Done, r"..\..\secret.wav").unwrap();
+        assert_eq!(odd, dir.join("done.wav"));
+        assert_eq!(own_file(&dir, State::Done, "tool.exe"), None);
     }
 
     #[test]

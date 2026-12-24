@@ -249,6 +249,8 @@ pub struct StateSettings {
     /// Played when the outputs switch to this state, also when the state is
     /// disabled for the lamps.
     pub sound: crate::sound::Sound,
+    /// The name of the file behind `Sound::Own`; the file itself is a copy (`sound::adopt`).
+    pub sound_file: Option<String>,
 }
 
 impl StateSettings {
@@ -346,6 +348,7 @@ impl Default for States {
             transition_ms: 400,
             hold_seconds: 30,
             sound: crate::sound::Sound::None,
+            sound_file: None,
         };
         Self {
             // Same blue as `working`, so the split is invisible until the user changes one.

@@ -10,6 +10,7 @@ const look = (color: string, effect: StateSettings['effect']): StateSettings => 
   transition_ms: 400,
   hold_seconds: 30,
   sound: 'none',
+  sound_file: null,
 })
 
 const defaults = (): Snapshot['states'] => ({
@@ -325,6 +326,8 @@ export async function invoke(cmd: string, args: Record<string, any> = {}): Promi
     case 'lifx_remove':
       lifxBulbs.splice(lifxBulbs.findIndex((b) => b.serial === args.serial), 1)
       return
+    case 'pick_sound':
+      return 'desk-bell.mp3'
     case 'pick_folder':
       return 'C:\\Development\\webshop-api'
     case 'lamps':
