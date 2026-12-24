@@ -108,6 +108,8 @@ fn main() {
             hooks_uninstall,
             set_usage,
             set_autostart,
+            check_update,
+            open_download_page,
             set_notify,
             screen::set_screen,
             screen::screen_look,
@@ -533,6 +535,7 @@ fn snapshot(app: AppHandle) -> Value {
     let shared = shared(&app);
     let config = shared.config.lock().unwrap();
     json!({
+        "version": env!("CARGO_PKG_VERSION"),
         "states": config.states,
         "hue": {
             "paired": config.hue.bridge_host.is_some() && config::bridge_cert_path().exists(),
@@ -859,6 +862,27 @@ fn play_sound(sound: Sound) {
 #[tauri::command]
 fn set_notify(app: AppHandle, enabled: bool) -> Reply<()> {
     update_config(&app, |config| config.sinks.notify = enabled).map(|_| ())
+}
+
+#[tauri::command]
+async fn check_update() -> Reply<Option<String>> {
+    blocking(sessionglow_core::update::check).await
+}
+
+#[tauri::command]
+fn open_download_page() -> Reply<()> {
+    let opener = if cfg!(windows) {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    std::process::Command::new(opener)
+        .arg(sessionglow_core::update::DOWNLOAD_PAGE)
+        .spawn()
+        .map(drop)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

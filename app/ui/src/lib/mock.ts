@@ -24,6 +24,7 @@ const defaults = (): Snapshot['states'] => ({
 })
 
 const snap: Snapshot = {
+  version: '0.1.0',
   states: defaults(),
   hue: {
     paired: !/unpaired|none/.test(location.search.replace('nanoleaf=none', '')),
@@ -410,6 +411,12 @@ export async function invoke(cmd: string, args: Record<string, any> = {}): Promi
     }
     case 'set_notify':
       snap.notify = args.enabled
+      return
+    // ?update: a newer version is out; ?offline: GitHub cannot be reached.
+    case 'check_update':
+      if (params.has('offline')) throw 'Could not reach GitHub. Check your internet connection.'
+      return params.has('update') ? '0.2.0' : null
+    case 'open_download_page':
       return
     case 'set_autostart':
       snap.autostart = args.enabled

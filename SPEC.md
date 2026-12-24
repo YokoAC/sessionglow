@@ -486,6 +486,7 @@ flash_taskbar = false           # flash the taskbar button while a session waits
 - For "Finished stays lit until seen" the daemon asks the system how long ago the last keyboard or mouse input was. It reads that duration only, keeps it in memory, and never logs it.
 - No payload content is persisted. Logs contain event name, session id prefix and state only.
 - No network access except the bridge and, during discovery only, `discovery.meethue.com`.
+- Updates: when the user clicks "Check for updates", one request to `api.github.com` for the latest release (`crates/core/src/update.rs`). Never on its own, nothing about the user is sent, nothing is downloaded or installed. The button to the download page opens a fixed address in the browser.
 - Home Assistant: also the one address the user entered for their own Home Assistant, over its REST API with a long-lived access token kept in the credential store. No discovery, no redirects, no vendor cloud. Lights are driven with `light.turn_on` / `light.turn_off` through the Hue lamp driver (`crates/core/src/homeassistant`). Tested against a mock written from the documentation; not yet tried with a real device.
 - WLED: plain HTTP to the devices the user added, on the local network only, and `_wled._tcp` mDNS during discovery. No cloud, no account, no key.
 - IKEA lamps (section 7b): the Dirigera hub on the user's own network, port 8443, and nothing else. No IKEA cloud, no account.

@@ -146,6 +146,7 @@ export interface Glow {
 }
 
 export interface Snapshot {
+  version: string
   states: Record<StateName, StateSettings>
   hue: {
     paired: boolean

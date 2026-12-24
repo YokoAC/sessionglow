@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
+  import { call, message } from './lib/api'
   import { app, poll, reload } from './lib/store.svelte'
   import { stateColor, stateName } from './lib/types'
   import Lamps from './lib/Lamps.svelte'
@@ -20,6 +21,27 @@
   let page = $state<Page>('sessions')
   const snap = $derived(app.snap)
   const status = $derived(app.status)
+
+  // GitHub is asked only on a click, never by itself.
+  let update = $state<'' | 'checking' | 'latest' | { version: string } | { error: string }>('')
+
+  async function checkUpdate() {
+    update = 'checking'
+    try {
+      const version = await call<string | null>('check_update')
+      update = version ? { version } : 'latest'
+    } catch (e) {
+      update = { error: message(e) }
+    }
+  }
+
+  async function openDownload() {
+    try {
+      await call('open_download_page')
+    } catch (e) {
+      update = { error: message(e) }
+    }
+  }
 
   onMount(() => {
     // A fresh install has nothing to show until a bridge is paired: start there.
@@ -55,6 +77,28 @@
         </span>
       </span>
     </div>
+    {#if snap}
+      <div class="version small muted">
+        <span aria-live="polite">
+          {#if typeof update === 'object' && 'version' in update}
+            Version {update.version} is available.
+          {:else if typeof update === 'object'}
+            {update.error}
+          {:else if update === 'latest'}
+            Version {snap.version} is the latest.
+          {:else}
+            Version {snap.version}
+          {/if}
+        </span>
+        {#if typeof update === 'object' && 'version' in update}
+          <button onclick={openDownload}>Open download page</button>
+        {:else}
+          <button disabled={update === 'checking'} onclick={checkUpdate}>
+            {update === 'checking' ? 'Checking…' : 'Check for updates'}
+          </button>
+        {/if}
+      </div>
+    {/if}
   </nav>
 
   <main>
@@ -164,6 +208,27 @@
 
   .now-state {
     font-weight: 600;
+  }
+
+  .version {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 8px 12px 0;
+  }
+
+  .version button {
+    min-height: 44px;
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--text-2);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  .version button:hover {
+    color: var(--text);
   }
 
   main {

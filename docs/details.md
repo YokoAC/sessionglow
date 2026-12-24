@@ -35,7 +35,7 @@ Everything here is off until you switch it on.
 
 ## Privacy
 
-SessionGlow listens on `127.0.0.1` only. It talks to the lamps and hubs you set up, and to `discovery.meethue.com` while it searches for a Hue Bridge. If you connect Home Assistant, it talks to the address you enter.
+SessionGlow listens on `127.0.0.1` only. It talks to the lamps and hubs you set up, and to `discovery.meethue.com` while it searches for a Hue Bridge. If you connect Home Assistant, it talks to the address you enter. When you click **Check for updates**, it asks GitHub for the latest version number, never on its own.
 
 From each event of your agent it reads the session id, event name, working folder, subagent id and type, and notification type. The tool name and error type are only compared with one fixed value each ("is this a plan?", "is this a usage limit?") and dropped. Prompts, tool inputs and transcripts are never stored or logged.
 

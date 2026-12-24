@@ -18,6 +18,7 @@ pub mod presence;
 pub mod session;
 pub mod sink;
 pub mod sound;
+pub mod update;
 pub mod usage;
 pub mod wled;
 
