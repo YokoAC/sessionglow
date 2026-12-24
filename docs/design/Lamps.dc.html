@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Lamp picker</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+<style>
+body{margin:0}
+a{color:#e8eaee}a:hover{color:#ffffff}
+button{font:inherit;cursor:pointer}
+</style>
+</helmet>
+<div style="min-height: 800px; display: flex; flex-wrap: wrap; background: #15171c; color: #e8eaee; font-family: Inter, system-ui, sans-serif; font-size: 15px; line-height: 22px">
+<nav aria-label="Sections" style="flex: 1 1 200px; box-sizing: border-box; padding: 24px 12px; background: #111318; display: flex; flex-direction: column; gap: 4px">
+<div style="padding: 0 12px 20px; font-weight: 700; font-size: 17px">sessionglow</div>
+<a href="Lamps.dc.html" aria-current="page" style="display: flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: 8px; text-decoration: none; background: #262a33; font-weight: 600">Lamps</a>
+<a href="Main.dc.html" style="display: flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: 8px; text-decoration: none; color: #c3c8d1">States</a>
+<a href="Sessions.dc.html" style="display: flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: 8px; text-decoration: none; color: #c3c8d1">Sessions and hooks</a>
+</nav>
+<main style="flex: 999 1 560px; min-width: 0; box-sizing: border-box; padding: 32px; display: flex; flex-direction: column; gap: 24px">
+<div style="display: flex; flex-direction: column; gap: 4px">
+<h1 style="margin: 0; font-size: 26px; line-height: 32px; font-weight: 700">Lamps</h1>
+<p style="margin: 0; color: #a3aab6">Pick the lamps that follow your sessions. Everything else is left alone.</p>
+</div>
+<div style="box-sizing: border-box; padding: 20px 24px; border-radius: 16px; background: #1e2128; display: flex; flex-wrap: wrap; align-items: center; gap: 16px">
+<span aria-hidden="true" style="flex: none; width: 12px; height: 12px; border-radius: 50%; background: #30d158"></span>
+<div style="flex: 1 1 240px; min-width: 0; display: flex; flex-direction: column"><span style="font-weight: 600">Hue Bridge connected</span><span style="font-size: 13px; line-height: 18px; color: #a3aab6">Found on your network and paired with the link button</span></div>
+<button style="min-height: 44px; padding: 0 16px; border-radius: 10px; border: 1px solid #4a5160; background: none; color: #e8eaee">Search again</button>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start">
+<section style="flex: 1 1 340px; min-width: 0; box-sizing: border-box; padding: 20px 24px; border-radius: 16px; background: #1e2128; display: flex; flex-direction: column; gap: 4px">
+<h2 style="margin: 0 0 8px; font-size: 13px; font-weight: 600; color: #c3c8d1">Office</h2>
+<div style="display: flex; align-items: center; gap: 14px; min-height: 52px">
+<input id="l1" type="checkbox" checked style="width: 20px; height: 20px; margin: 12px; accent-color: #e8eaee">
+<label for="l1" style="flex: 1; min-width: 0; display: flex; flex-direction: column; color: #e8eaee"><span style="font-weight: 500">Desk lamp</span><span style="font-size: 13px; line-height: 18px; color: #a3aab6">Colour</span></label>
+<button style="min-height: 44px; padding: 0 16px; border-radius: 10px; border: 1px solid #4a5160; background: none; color: #e8eaee">Identify</button>
+</div>
+<div style="display: flex; align-items: center; gap: 14px; min-height: 52px">
+<input id="l2" type="checkbox" checked style="width: 20px; height: 20px; margin: 12px; accent-color: #e8eaee">
+<label for="l2" style="flex: 1; min-width: 0; display: flex; flex-direction: column; color: #e8eaee"><span style="font-weight: 500">Shelf light strip</span><span style="font-size: 13px; line-height: 18px; color: #a3aab6">Colour</span></label>
+<button style="min-height: 44px; padding: 0 16px; border-radius: 10px; border: 1px solid #4a5160; background: none; color: #e8eaee">Identify</button>
+</div>
+<div style="display: flex; align-items: center; gap: 14px; min-height: 52px">
+<input id="l3" type="checkbox" disabled style="width: 20px; height: 20px; margin: 12px; accent-color: #e8eaee">
+<label for="l3" style="flex: 1; min-width: 0; display: flex; flex-direction: column; color: #8d95a3"><span style="font-weight: 500">Ceiling light</span><span style="font-size: 13px; line-height: 18px; color: #a3aab6">White only, cannot show colours</span></label>
+
+</div>
+</section>
+<section style="flex: 1 1 340px; min-width: 0; box-sizing: border-box; padding: 20px 24px; border-radius: 16px; background: #1e2128; display: flex; flex-direction: column; gap: 4px">
+<h2 style="margin: 0 0 8px; font-size: 13px; font-weight: 600; color: #c3c8d1">Living room</h2>
+<div style="display: flex; align-items: center; gap: 14px; min-height: 52px">
+<input id="l4" type="checkbox" style="width: 20px; height: 20px; margin: 12px; accent-color: #e8eaee">
+<label for="l4" style="flex: 1; min-width: 0; display: flex; flex-direction: column; color: #e8eaee"><span style="font-weight: 500">Floor lamp</span><span style="font-size: 13px; line-height: 18px; color: #a3aab6">Colour</span></label>
+<button style="min-height: 44px; padding: 0 16px; border-radius: 10px; border: 1px solid #4a5160; background: none; color: #e8eaee">Identify</button>
+</div>
+<div style="display: flex; align-items: center; gap: 14px; min-height: 52px">
+<input id="l5" type="checkbox" style="width: 20px; height: 20px; margin: 12px; accent-color: #e8eaee">
+<label for="l5" style="flex: 1; min-width: 0; display: flex; flex-direction: column; color: #e8eaee"><span style="font-weight: 500">TV backlight</span><span style="font-size: 13px; line-height: 18px; color: #a3aab6">Colour</span></label>
+<button style="min-height: 44px; padding: 0 16px; border-radius: 10px; border: 1px solid #4a5160; background: none; color: #e8eaee">Identify</button>
+</div>
+</section>
+</div>
+<section style="box-sizing: border-box; padding: 20px 24px; border-radius: 16px; background: #1e2128; display: flex; flex-direction: column; gap: 12px">
+<h2 style="margin: 0; font-size: 13px; font-weight: 600; color: #c3c8d1">Behaviour</h2>
+<div style="display: flex; align-items: center; gap: 2px; min-height: 44px"><input id="o1" type="checkbox" checked style="width: 20px; height: 20px; margin: 12px; accent-color: #e8eaee"><label for="o1">Leave lamps that are switched off alone</label></div>
+<div style="display: flex; align-items: center; gap: 2px; min-height: 44px"><input id="o2" type="checkbox" checked style="width: 20px; height: 20px; margin: 12px; accent-color: #e8eaee"><label for="o2">Restore each lamp to how it was when sessions end</label></div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding-left: 12px"><label for="o3" style="flex: 0 0 220px">Maximum brightness: 60 %</label><input id="o3" type="range" min="1" max="100" value="60" style="flex: 1 1 240px; height: 44px; accent-color: #e8eaee"></div>
+</section>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1200,"height":800}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

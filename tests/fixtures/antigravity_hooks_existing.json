@@ -1,0 +1,24 @@
+{
+  "my-linter-hook": {
+    "PostToolUse": [
+      {
+        "matcher": "write_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./scripts/lint.js",
+            "timeout": 20
+          }
+        ]
+      }
+    ]
+  },
+  "reminder": {
+    "enabled": false,
+    "Stop": [
+      {
+        "command": "node ./scripts/remind.js"
+      }
+    ]
+  }
+}

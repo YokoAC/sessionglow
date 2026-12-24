@@ -1,0 +1,29 @@
+# Builds the Windows installer when a version tag (v0.1.0) is pushed and puts it,
+# with its SHA-256 checksum, on a draft release to be published by hand.
+# Windows only: macOS and Linux have never been tried.
+name: release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  installer:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm --prefix app ci
+      - run: npm --prefix app run installer
+      - run: sha256sum *.exe > SHA256SUMS.txt
+        working-directory: target/release/bundle/nsis
+      - run: gh release create "$GITHUB_REF_NAME" *.exe SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --draft --title "SessionGlow $GITHUB_REF_NAME" --generate-notes
+        working-directory: target/release/bundle/nsis
+        env:
+          GH_TOKEN: ${{ github.token }}

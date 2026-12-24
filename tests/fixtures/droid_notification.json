@@ -1,0 +1,1 @@
+{ "session_id": "droid-a81c", "transcript_path": "C:\\Users\\dev\\.factory\\sessions\\droid-a81c.jsonl", "cwd": "C:\\Development\\webshop-api", "permission_mode": "auto-low", "hook_event_name": "Notification", "message": "Droid needs your permission to run a command", "notification_type": "permission_prompt" }

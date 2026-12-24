@@ -1,0 +1,13 @@
+[package]
+name = "sessionglow-cli"
+description = "Console companion for sessionglow"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+sessionglow-core.workspace = true
+clap.workspace = true
+serde_json.workspace = true
+tokio.workspace = true

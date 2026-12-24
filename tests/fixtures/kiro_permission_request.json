@@ -1,0 +1,1 @@
+{ "hook_event_name": "PermissionRequest", "cwd": "C:\\Development\\webshop-api", "session_id": "kiro-5d2e", "tool_name": "shell", "tool_input": { "command": "npm test" }, "permission": { "capability": "shell", "command": "npm test" } }

@@ -1,0 +1,1 @@
+{ "session_id": "gem321", "transcript_path": "/home/user/.gemini/tmp/gem321.json", "cwd": "/home/user/docs-site", "hook_event_name": "BeforeTool", "timestamp": "2026-12-21T19:00:00Z", "tool_name": "run_shell_command", "tool_input": { "command": "npm test" } }

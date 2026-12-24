@@ -1,0 +1,1 @@
+{ "session_id": "abc123", "transcript_path": "/home/user/.claude/projects/my-project/abc123.jsonl", "cwd": "/home/user/my-project", "permission_mode": "default", "hook_event_name": "UserPromptSubmit", "prompt": "Write a function to calculate the factorial of a number" }

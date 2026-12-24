@@ -1,0 +1,30 @@
+{
+  "name": "Shapes 1A2B",
+  "serialNo": "S20221A0042",
+  "manufacturer": "Nanoleaf",
+  "firmwareVersion": "7.1.0",
+  "model": "NL42",
+  "state": {
+    "on": { "value": true },
+    "brightness": { "value": 70, "max": 100, "min": 0 },
+    "hue": { "value": 30, "max": 360, "min": 0 },
+    "sat": { "value": 80, "max": 100, "min": 0 },
+    "ct": { "value": 4000, "max": 6500, "min": 1200 },
+    "colorMode": "effect"
+  },
+  "effects": {
+    "select": "Northern Lights",
+    "effectsList": ["Flames", "Forest", "Northern Lights", "Snowfall"]
+  },
+  "panelLayout": {
+    "layout": {
+      "numPanels": 2,
+      "sideLength": 67,
+      "positionData": [
+        { "panelId": 107, "x": -74, "y": 43, "o": 180, "shapeType": 7 },
+        { "panelId": 114, "x": -149, "y": 0, "o": 360, "shapeType": 7 }
+      ]
+    },
+    "globalOrientation": { "value": 0, "max": 360, "min": 0 }
+  }
+}

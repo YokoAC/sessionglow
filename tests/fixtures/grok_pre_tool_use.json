@@ -1,0 +1,1 @@
+{ "hookEventName": "PreToolUse", "sessionId": "grok-91ab", "cwd": "C:\\Development\\webshop-api", "workspaceRoot": "C:\\Development\\webshop-api", "toolName": "Bash", "toolInput": { "command": "npm test" } }

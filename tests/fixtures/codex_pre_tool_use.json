@@ -1,0 +1,10 @@
+{
+  "session_id": "0199a1b2-codex-session",
+  "turn_id": "turn-7",
+  "cwd": "C:\\Development\\webshop-api",
+  "hook_event_name": "PreToolUse",
+  "transcript_path": "C:\\Users\\dev\\.codex\\sessions\\rollout.jsonl",
+  "model": "gpt-5",
+  "tool_name": "shell",
+  "tool_input": { "command": "cargo test" }
+}

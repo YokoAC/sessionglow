@@ -1,0 +1,1 @@
+{"session_id": "abc123", "transcript_path": "/home/user/.claude/projects/my-project/abc123.jsonl", "cwd": "/home/user/my-project", "hook_event_name": "StopFailure", "error": "server_error", "error_details": "529 Overloaded", "last_assistant_message": "API Error: Overloaded"}

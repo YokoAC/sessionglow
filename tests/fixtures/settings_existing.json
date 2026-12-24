@@ -1,0 +1,26 @@
+{
+  "model": "opus",
+  "permissions": {
+    "allow": ["Bash(npm test:*)"],
+    "deny": []
+  },
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          { "type": "command", "command": "powershell.exe", "args": ["-NoProfile", "-File", "C:\\Tools\\notify.ps1"] }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          { "type": "http", "url": "http://127.0.0.1:9000/audit", "timeout": 5 }
+        ]
+      }
+    ],
+    "TeammateIdle": []
+  },
+  "env": { "FOO": "bar" }
+}

@@ -1,0 +1,15 @@
+{
+  "errors": [],
+  "data": [
+    {
+      "id": "zone-coding",
+      "children": [
+        { "rid": "light-desk", "rtype": "light" },
+        { "rid": "light-shelf", "rtype": "light" }
+      ],
+      "services": [{ "rid": "grouped-coding", "rtype": "grouped_light" }],
+      "metadata": { "name": "Coding", "archetype": "computer" },
+      "type": "zone"
+    }
+  ]
+}

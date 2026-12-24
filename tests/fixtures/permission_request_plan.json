@@ -1,0 +1,1 @@
+{"session_id": "abc123", "transcript_path": "/home/user/.claude/projects/my-project/abc123.jsonl", "cwd": "/home/user/my-project", "permission_mode": "plan", "hook_event_name": "PermissionRequest", "tool_name": "ExitPlanMode", "tool_input": {"plan": "## Refactor auth\n1. Extract the token check", "planFilePath": "/home/user/.claude/plans/refactor-auth.md"}}

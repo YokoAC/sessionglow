@@ -1,0 +1,19 @@
+[package]
+name = "sessionglow-core"
+description = "Session state tracking for Claude Code hooks: intake, state machine, aggregation, sinks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+axum.workspace = true
+chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
+keyring = "4.2.0"
+mdns-sd = { version = "0.23.1", default-features = false }
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "json", "rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+toml = "1.2.3"

@@ -1,0 +1,15 @@
+{
+  "errors": [],
+  "data": [
+    {
+      "id": "room-office",
+      "children": [
+        { "rid": "device-desk", "rtype": "device" },
+        { "rid": "device-white", "rtype": "device" }
+      ],
+      "services": [{ "rid": "grouped-office", "rtype": "grouped_light" }],
+      "metadata": { "name": "Office", "archetype": "office" },
+      "type": "room"
+    }
+  ]
+}

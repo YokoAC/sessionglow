@@ -1,0 +1,76 @@
+[
+  {
+    "entity_id": "sensor.office_temperature",
+    "state": "21.5",
+    "attributes": { "friendly_name": "Office temperature", "unit_of_measurement": "°C" }
+  },
+  {
+    "entity_id": "light.desk_lamp",
+    "state": "on",
+    "attributes": {
+      "friendly_name": "Desk lamp",
+      "supported_color_modes": ["hs", "color_temp"],
+      "color_mode": "hs",
+      "brightness": 204,
+      "hs_color": [30.0, 60.0],
+      "rgb_color": [255, 178, 102],
+      "xy_color": [0.4573, 0.41],
+      "color_temp_kelvin": null,
+      "min_color_temp_kelvin": 2000,
+      "max_color_temp_kelvin": 6535,
+      "supported_features": 44
+    }
+  },
+  {
+    "entity_id": "light.ceiling",
+    "state": "on",
+    "attributes": {
+      "friendly_name": "Ceiling",
+      "supported_color_modes": ["color_temp"],
+      "color_mode": "color_temp",
+      "brightness": 77,
+      "xy_color": null,
+      "color_temp_kelvin": 2700,
+      "min_color_temp_kelvin": 2202,
+      "max_color_temp_kelvin": 4000,
+      "supported_features": 32
+    }
+  },
+  {
+    "entity_id": "light.shelf_strip",
+    "state": "off",
+    "attributes": {
+      "friendly_name": "Shelf strip",
+      "supported_color_modes": ["rgb"],
+      "color_mode": null,
+      "brightness": null,
+      "xy_color": null,
+      "color_temp_kelvin": null,
+      "supported_features": 0
+    }
+  },
+  {
+    "entity_id": "light.reading_plug",
+    "state": "on",
+    "attributes": {
+      "friendly_name": "Reading plug",
+      "supported_color_modes": ["onoff"],
+      "color_mode": "onoff",
+      "supported_features": 0
+    }
+  },
+  {
+    "entity_id": "light.garden_spots",
+    "state": "unavailable",
+    "attributes": {
+      "friendly_name": "Garden spots",
+      "supported_color_modes": ["xy"],
+      "supported_features": 32
+    }
+  },
+  {
+    "entity_id": "switch.coffee_machine",
+    "state": "off",
+    "attributes": { "friendly_name": "Coffee machine" }
+  }
+]

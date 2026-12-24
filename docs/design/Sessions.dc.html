@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sessions and hooks</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+<style>
+body{margin:0}
+a{color:#e8eaee}a:hover{color:#ffffff}
+button{font:inherit;cursor:pointer}
+</style>
+</helmet>
+<div style="min-height: 800px; display: flex; flex-wrap: wrap; background: #15171c; color: #e8eaee; font-family: Inter, system-ui, sans-serif; font-size: 15px; line-height: 22px">
+<nav aria-label="Sections" style="flex: 1 1 200px; box-sizing: border-box; padding: 24px 12px; background: #111318; display: flex; flex-direction: column; gap: 4px">
+<div style="padding: 0 12px 20px; font-weight: 700; font-size: 17px">sessionglow</div>
+<a href="Lamps.dc.html" style="display: flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: 8px; text-decoration: none; color: #c3c8d1">Lamps</a>
+<a href="Main.dc.html" style="display: flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: 8px; text-decoration: none; color: #c3c8d1">States</a>
+<a href="Sessions.dc.html" aria-current="page" style="display: flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: 8px; text-decoration: none; background: #262a33; font-weight: 600">Sessions and hooks</a>
+</nav>
+<main style="flex: 999 1 560px; min-width: 0; box-sizing: border-box; padding: 32px; display: flex; flex-direction: column; gap: 24px">
+<div style="display: flex; flex-direction: column; gap: 4px">
+<h1 style="margin: 0; font-size: 26px; line-height: 32px; font-weight: 700">Sessions and hooks</h1>
+<p style="margin: 0; color: #a3aab6">What sessionglow sees right now. Only the folder name and state are kept.</p>
+</div>
+<div style="box-sizing: border-box; padding: 20px 24px; border-radius: 16px; background: #1e2128; display: flex; flex-wrap: wrap; align-items: center; gap: 20px">
+<span aria-hidden="true" style="flex: none; width: 44px; height: 44px; border-radius: 50%; background: #ff3b30; box-shadow: 0 0 28px #ff3b30"></span>
+<div style="flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column"><span style="font-size: 20px; line-height: 26px; font-weight: 600">Lamps show: Needs input</span><span style="font-size: 13px; line-height: 18px; color: #a3aab6">Most urgent state across 3 open sessions</span></div>
+<button style="min-height: 44px; padding: 0 16px; border-radius: 10px; border: 1px solid #4a5160; background: none; color: #e8eaee">Pause lamps</button>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start">
+<section style="flex: 2 1 420px; min-width: 0; box-sizing: border-box; padding: 20px 24px; border-radius: 16px; background: #1e2128; display: flex; flex-direction: column">
+<h2 style="margin: 0 0 12px; font-size: 13px; font-weight: 600; color: #c3c8d1">Open sessions</h2>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 16px; min-height: 52px; padding: 0 4px; border-top: 1px solid #2a2f3a">
+<span style="flex: 1 1 200px; min-width: 0; font-weight: 500">webshop-api</span>
+<span style="flex: none; display: inline-flex; align-items: center; gap: 8px; min-width: 120px"><span aria-hidden="true" style="width: 12px; height: 12px; border-radius: 50%; background: #ff3b30"></span>Needs input</span>
+<span style="flex: 0 0 90px; text-align: right; font-size: 13px; color: #a3aab6">12 s</span>
+</div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 16px; min-height: 52px; padding: 0 4px; border-top: 1px solid #2a2f3a">
+<span style="flex: 1 1 200px; min-width: 0; font-weight: 500">docs-site</span>
+<span style="flex: none; display: inline-flex; align-items: center; gap: 8px; min-width: 120px"><span aria-hidden="true" style="width: 12px; height: 12px; border-radius: 50%; background: #2f7bff"></span>Working</span>
+<span style="flex: 0 0 90px; text-align: right; font-size: 13px; color: #a3aab6">2 min</span>
+</div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 16px; min-height: 52px; padding: 0 4px; border-top: 1px solid #2a2f3a">
+<span style="flex: 1 1 200px; min-width: 0; font-weight: 500">infra-scripts</span>
+<span style="flex: none; display: inline-flex; align-items: center; gap: 8px; min-width: 120px"><span aria-hidden="true" style="width: 12px; height: 12px; border-radius: 50%; background: #30d158"></span>Finished</span>
+<span style="flex: 0 0 90px; text-align: right; font-size: 13px; color: #a3aab6">just now</span>
+</div>
+</section>
+<section style="flex: 1 1 280px; min-width: 0; box-sizing: border-box; padding: 20px 24px; border-radius: 16px; background: #1e2128; display: flex; flex-direction: column; gap: 12px">
+<h2 style="margin: 0; font-size: 13px; font-weight: 600; color: #c3c8d1">Claude Code hooks</h2>
+<div style="display: flex; align-items: center; gap: 10px"><span aria-hidden="true" style="width: 12px; height: 12px; border-radius: 50%; background: #30d158"></span><span style="font-weight: 600">Installed</span></div>
+<p style="margin: 0; font-size: 13px; line-height: 18px; color: #a3aab6">Added to your user settings, so every project is covered. Last event 3 s ago.</p>
+<div style="display: flex; flex-wrap: wrap; gap: 8px"><button style="min-height: 44px; padding: 0 16px; border-radius: 10px; border: 1px solid #4a5160; background: none; color: #e8eaee">Reinstall</button><button style="min-height: 44px; padding: 0 16px; border-radius: 10px; border: 1px solid #4a5160; background: none; color: #e8eaee">Remove</button></div>
+</section>
+</div>
+<section style="display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start">
+<div style="flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: 4px"><h2 style="margin: 0; font-size: 13px; font-weight: 600; color: #c3c8d1">Tray menu</h2><p style="margin: 0; font-size: 13px; line-height: 18px; color: #a3aab6">The tray icon takes the colour of the current state. The app runs in the background; this window opens from the menu.</p></div>
+<div style="flex: 0 1 260px; box-sizing: border-box; padding: 6px; border-radius: 10px; background: #262a33; border: 1px solid #3a404c; display: flex; flex-direction: column">
+<div style="display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 14px; font-size: 13px; color: #c3c8d1; border-bottom: 1px solid #3a404c"><span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 50%; background: #ff3b30"></span>Needs input, 3 sessions</div>
+<button style="display: flex; align-items: center; min-height: 44px; padding: 0 14px; border: none; background: none; color: #e8eaee; text-align: left; border-radius: 6px">Open settings</button>
+<button style="display: flex; align-items: center; min-height: 44px; padding: 0 14px; border: none; background: none; color: #e8eaee; text-align: left; border-radius: 6px">Pause lamps</button>
+<button style="display: flex; align-items: center; min-height: 44px; padding: 0 14px; border: none; background: none; color: #e8eaee; text-align: left; border-radius: 6px">Quit</button>
+</div>
+</section>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1200,"height":800}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

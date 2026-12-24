@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "glow",
+  "description": "The screen signal only listens for what to show.",
+  "windows": ["glow"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}

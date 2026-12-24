@@ -1,0 +1,5 @@
+{
+  "bundle": {
+    "resources": { "bin/sessionglow-cli.exe": "sessionglow-cli.exe" }
+  }
+}

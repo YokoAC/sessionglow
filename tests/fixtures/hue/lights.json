@@ -1,0 +1,40 @@
+{
+  "errors": [],
+  "data": [
+    {
+      "id": "light-desk",
+      "id_v1": "/lights/1",
+      "owner": { "rid": "device-desk", "rtype": "device" },
+      "metadata": { "name": "Desk lamp", "archetype": "table_shade" },
+      "on": { "on": true },
+      "dimming": { "brightness": 80.0, "min_dim_level": 0.2 },
+      "color_temperature": { "mirek": null, "mirek_valid": false, "mirek_schema": { "mirek_minimum": 153, "mirek_maximum": 500 } },
+      "color": { "xy": { "x": 0.4573, "y": 0.41 }, "gamut_type": "C" },
+      "dynamics": { "status": "none", "speed": 0.0, "speed_valid": false },
+      "mode": "normal",
+      "type": "light"
+    },
+    {
+      "id": "light-shelf",
+      "id_v1": "/lights/2",
+      "owner": { "rid": "device-shelf", "rtype": "device" },
+      "metadata": { "name": "Shelf strip", "archetype": "hue_lightstrip" },
+      "on": { "on": false },
+      "dimming": { "brightness": 35.5, "min_dim_level": 0.2 },
+      "color_temperature": { "mirek": 366, "mirek_valid": true, "mirek_schema": { "mirek_minimum": 153, "mirek_maximum": 500 } },
+      "color": { "xy": { "x": 0.4575, "y": 0.4099 }, "gamut_type": "C" },
+      "mode": "normal",
+      "type": "light"
+    },
+    {
+      "id": "light-white",
+      "id_v1": "/lights/3",
+      "owner": { "rid": "device-white", "rtype": "device" },
+      "metadata": { "name": "Ceiling white", "archetype": "ceiling_round" },
+      "on": { "on": true },
+      "dimming": { "brightness": 100.0, "min_dim_level": 5.0 },
+      "mode": "normal",
+      "type": "light"
+    }
+  ]
+}

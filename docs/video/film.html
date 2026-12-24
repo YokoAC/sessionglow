@@ -1,0 +1,276 @@
+<!doctype html>
+<!-- The intro video, drawn as a function of time; render.mjs steps it frame by frame.
+     It runs twice. ?screens draws what the screens in the film show: the terminal and the
+     real UI (app/ui/dist) with scripted sessions. room.py films those in a 3D room. The
+     second run puts the texts, the lens glow and the end card over room.py's pictures. -->
+<html lang="en">
+<meta charset="utf-8">
+<title>SessionGlow intro</title>
+<style>
+  @font-face { font-family: Inter; src: url(/inter.woff2); font-weight: 100 900; }
+  * { box-sizing: border-box; margin: 0; }
+  body { width: 1920px; height: 1080px; overflow: hidden; background: #050608; color: #f2f4f8; font-family: Inter; font-feature-settings: 'cv11', 'ss03'; }
+  .layer { position: absolute; inset: 0; overflow: hidden; }
+    iframe { border: 0; display: block; width: 1280px; height: 720px; background: #15171c; }
+
+  .say { position: absolute; left: 0; right: 0; text-align: center; font-size: 76px; line-height: 88px; font-weight: 650; letter-spacing: -0.03em; opacity: 0; }
+
+  #term { position: absolute; left: 410px; top: 170px; width: 1100px; height: 500px; padding: 74px 48px 0; border-radius: 18px; border: 1px solid #2a2f3a; background: #14171d; font: 27px/50px Consolas, monospace; color: #aeb5c1; box-shadow: 0 60px 140px #000; }
+  #term::before { content: ''; position: absolute; left: 24px; top: 24px; width: 13px; height: 13px; border-radius: 50%; background: #333a47; box-shadow: 24px 0 #333a47, 48px 0 #333a47; }
+  #term div { white-space: pre; height: 50px; }
+  #term .you { color: #f2f4f8; }
+  #term b { font-weight: 400; color: #fff; }
+  #wait { position: absolute; right: 48px; bottom: 34px; font-variant-numeric: tabular-nums; color: #7d8695; }
+
+  .pane { position: absolute; left: 0; top: 0; transform: scale(1.5); transform-origin: 0 0; }
+  #bg img { position: absolute; inset: 0; width: 1920px; height: 1080px; }
+  /* Only the brightest parts pass, then spread: round for the haze, sideways for the lens. */
+  #bloom { filter: url(#round); mix-blend-mode: screen; opacity: .55; }
+  #streak { filter: url(#sideways); mix-blend-mode: screen; opacity: .5; }
+  #bg::after { content: ''; position: absolute; inset: 0; background: radial-gradient(75% 80% at 50% 48%, transparent 55%, rgb(0 0 0 / .5)); }
+
+  /* The icon as a stretchable frame: its corners keep their shape at any size. */
+  #frame { position: absolute; left: 50%; top: 50%; translate: -50% -50%; border-style: solid; border-image: url(/icon.png) 300 fill; mix-blend-mode: screen; }
+  /* The streak of light through the icon at the end. */
+  #flare { position: absolute; left: 60px; right: 60px; top: 440px; height: 60px; background: radial-gradient(50% 50% at 50% 50%, rgb(190 175 255 / .95), rgb(110 90 255 / .4) 35%, transparent); mask-image: linear-gradient(transparent 38%, #000 50%, transparent 62%); mix-blend-mode: screen; }
+  #name { position: absolute; left: 0; right: 0; text-align: center; top: 672px; font-size: 104px; line-height: 116px; font-weight: 700; letter-spacing: -0.04em; }
+  #free { position: absolute; left: 0; right: 0; text-align: center; top: 806px; font-size: 36px; line-height: 48px; color: #b9c0cc; }
+  #small { position: absolute; left: 0; right: 0; text-align: center; top: 1010px; font-size: 19px; line-height: 26px; color: #7d8695; }
+
+  /* Fine grain, or the dark gradients show bands. */
+  #grain { position: absolute; inset: 0; opacity: .03; mix-blend-mode: screen; }
+  #edge iframe { width: 1920px; height: 1080px; background: none; color-scheme: dark; }
+</style>
+<body>
+  <svg width="0" height="0" style="position:absolute" color-interpolation-filters="sRGB">
+    <filter id="round" x="0" y="0" width="1" height="1"><feColorMatrix values="1.9 0 0 0 -.85  0 1.9 0 0 -.85  0 0 1.9 0 -.85  0 0 0 1 0"/><feGaussianBlur stdDeviation="34"/></filter>
+    <filter id="sideways" x="0" y="0" width="1" height="1"><feColorMatrix values="3 0 0 0 -2.1  0 3 0 0 -2.1  0 0 3 0 -2.1  0 0 0 1 0"/><feGaussianBlur stdDeviation="150 1.5"/></filter>
+  </svg>
+  <div class="layer" id="bg"><img id="plain"><img id="bloom"><img id="streak"></div>
+  <div class="layer" id="one"><div id="term"></div></div>
+  <div class="layer" id="panes">
+    <div class="pane"><iframe id="room" data-page="Room"></iframe></div>
+    <div class="pane"><iframe data-page="Sessions"></iframe></div>
+    <div class="pane"><iframe data-page="Lamps"></iframe></div>
+    <div class="pane"><iframe data-page="States"></iframe></div>
+    <div class="pane"><iframe data-page="Connectors"></iframe></div>
+  </div>
+  <div class="layer" id="edge"><iframe data-page="" id="glow" allowtransparency="true"></iframe></div>
+  <div id="flare"></div>
+  <div id="frame"></div>
+  <div class="layer" id="words"></div>
+  <div class="layer" id="end">
+    <div id="name">SessionGlow</div>
+    <div id="free">Free and open source, for Windows</div>
+    <div id="small">Shown with sample data. Not affiliated with the makers of the agents or lamps.</div>
+  </div>
+  <canvas id="grain" width="1920" height="1080"></canvas>
+<script type="module">
+  const $ = (q) => document.querySelector(q)
+  const BLUE = [47, 123, 255], RED = [255, 59, 48], GREEN = [48, 209, 88]
+  const clamp = (x) => Math.min(1, Math.max(0, x))
+  const at = (t, a, b) => clamp((t - a) / (b - a))
+  const io = (x) => (x < 0.5 ? 4 * x ** 3 : 1 - (-2 * x + 2) ** 3 / 2)
+  const out = (x) => 1 - (1 - x) ** 3
+  const mix = (a, b, x) => a + (b - a) * x
+  const show = (el, o) => { el.style.opacity = o; el.style.visibility = o > 0 ? 'visible' : 'hidden' }
+
+  // When things happen, in seconds.
+  const T = await (await fetch('/times.json')).json()
+  const screens = location.search === '?screens'
+  const pane = (i) => T.panes + i * T.pane
+
+  const words = [
+    [T.asked + 0.3, T.late, 'Your agent has a question.', 905],
+    [T.late + 0.2, T.icon - 0.4, 'It asked 12 minutes ago.', 905],
+    [T.icon + 0.7, T.fly + 0.2, 'Let the light tell you.', 800],
+    [T.pull + 1.9, T.red - 0.4, 'Blue while it works', 905],
+    [T.red + 0.4, T.green - 0.4, 'Red when it needs you', 905],
+    [T.green + 0.4, T.dive, 'Green when it’s done', 905],
+    [pane(0) + 0.5, pane(1) - 0.1, 'See every session', 905],
+    [pane(1) + 0.5, pane(2) - 0.1, 'Pick your lamps', 905],
+    [pane(2) + 0.5, pane(3) - 0.1, 'Make every colour yours', 905],
+    [pane(3) + 0.5, T.wide - 0.1, 'Connect your agents', 905],
+    [T.wide + 0.5, T.edge - 0.3, 'One small app', 905],
+    [T.edge + 0.6, T.shrink - 0.2, 'No lamps? Your screen edge glows.', 905],
+  ].map(([a, b, text, top]) => {
+    const el = document.createElement('div')
+    el.className = 'say'
+    el.textContent = text
+    el.style.top = top + 'px'
+    $('#words').append(el)
+    return { a, b, el }
+  })
+
+  // ---- the sessions, as the app gets them ----
+  const story = [
+    { project: 'docs-site', agent: 'codex', group: 'docs', steps: [[-400, 'idle'], [-300, 'thinking'], [-130, 'working'], [T.red + 1.2, 'done']], subagents: [] },
+    { project: 'webshop-api', group: 'webshop', steps: [[-700, 'idle'], [-500, 'thinking'], [-420, 'working'], [-200, 'done'], [-150, 'idle'], [T.fly + 1.2, 'thinking'], [T.pull + 1, 'working'], [T.red - 0.4, 'needs_input'], [T.green - 0.4, 'done']], subagents: [{ name: 'Explore', state: 'working', seconds: 8 }, { name: 'Plan', state: 'thinking', seconds: 3 }] },
+    { project: 'infra-scripts', agent: 'opencode', group: 'infra', steps: [[-800, 'idle'], [-610, 'thinking'], [-580, 'working'], [-330, 'error'], [-250, 'thinking'], [-200, 'working'], [T.red + 2.4, 'done']], subagents: [] },
+  ]
+  function status(t) {
+    const sessions = story.map((s) => {
+      const past = s.steps.filter(([when]) => when <= t)
+      const [since, state] = past.at(-1)
+      return {
+        project: s.project, group: s.group, agent: s.agent, state,
+        seconds: Math.floor(t - since),
+        history: past.map(([when, state]) => ({ state, seconds_ago: Math.floor(t - when) })),
+        subagents: state === 'working' || state === 'needs_input' ? s.subagents : [],
+      }
+    })
+    const order = ['needs_input', 'working', 'thinking', 'done', 'idle']
+    const state = order.find((o) => sessions.some((s) => s.state === o))
+    return { state, paused: false, quiet: false, sessions, last_event_seconds: 1, escalation: 0 }
+  }
+
+  // The app's own sample data; it lives in the app's bundle, so an app window loads it.
+  let mock
+  window.film = {
+    async invoke(cmd, args, page) {
+      // Only the Room follows the film; the other windows show the moment with the most to see.
+      if (cmd === 'status') return status(page === 'Room' ? clock.now / 1000 : T.red + 1.8)
+      if (cmd.startsWith('plugin:')) return 0
+      mock ??= $('#room').contentWindow.eval("import('/mock.js')")
+      const answer = await (await mock).invoke(cmd, args)
+      if (cmd === 'snapshot') Object.assign(answer.agents, { codex: true, opencode: true })
+      return answer
+    },
+  }
+
+  // ---- load the app windows ----
+  if (!screens) document.querySelectorAll('iframe').forEach((f) => f.remove())
+  for (const f of document.querySelectorAll('iframe')) {
+    f.src = '/app.html' + (f.id === 'glow' ? '#glow' : '')
+    await new Promise((done) => (f.onload = done))
+  }
+
+  // ---- grain ----
+  {
+    const c = $('#grain').getContext('2d'), img = c.createImageData(1920, 1080)
+    let seed = 7
+    for (let i = 0; i < img.data.length; i += 4) {
+      seed = (seed * 16807) % 2147483647
+      img.data[i] = img.data[i + 1] = img.data[i + 2] = seed & 255
+      img.data[i + 3] = 255
+    }
+    c.putImageData(img, 0, 0)
+  }
+
+  // ---- the terminal ----
+  const ask = 'fix the login redirect and run the tests'
+  function terminal(t, second) {
+    const lines = []
+    const typed = second ? ask : ask.slice(0, Math.floor(at(t, 0.3, 1.4) * ask.length))
+    lines.push(`<div class="you">› ${typed}</div>`)
+    if (second || t > 1.6) lines.push('<div>  Reading 6 files</div>')
+    if (second || t > 2) lines.push('<div>  Editing src/auth/redirect.ts</div>')
+    if (second || t > T.asked) {
+      const yes = second && t > T.answer ? 'yes' : t % 1 < 0.55 ? '▍' : ' '
+      lines.push(`<div></div><div>  <b>Run npm test?</b>  yes / no  <b>${yes}</b></div>`)
+    }
+    let wait = ''
+    if (second) wait = t > T.answer ? 'answered' : `waiting 0:0${Math.floor(1 + (t - T.edge))}`
+    else if (t > T.asked) {
+      const s = Math.floor(mix(0, 752, at(t, T.asked + 0.6, T.icon - 0.5) ** 2.4))
+      wait = `waiting ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+    }
+    $('#term').innerHTML = lines.join('') + `<div id="wait">${wait}</div>`
+  }
+
+  // ---- the lamps: like the real ones they dip, swell, and settle ----
+  const waitingPulse = (t) => 0.62 + 0.1 * Math.cos((t - T.red - 1.9) * 4.2)
+  function light(t) {
+    const steps = [[-9, BLUE], [T.red, RED], [T.green, GREEN]]
+    if (t < T.icon || t > T.wide) return { c: BLUE, level: 0 }
+    const i = steps.findLastIndex(([when]) => when <= t)
+    const from = steps[Math.max(0, i - 1)][1], [when, to] = steps[i]
+    // The colour changes while the bars are nearly dark: a mix of two would look like a third state.
+    const x = i ? at(t, when + 0.2, when + 0.27) : 1
+    let level = 0.72
+    if (i) level = t < when + 0.2 ? mix(to === GREEN ? waitingPulse(when) : 0.72, 0.06, at(t, when, when + 0.2)) : t < when + 0.27 ? 0.06 : t < when + 0.8 ? mix(0.06, 1, out(at(t, when + 0.27, when + 0.8))) : mix(1, 0.72, io(at(t, when + 0.8, when + 1.9)))
+    if (to === RED && t > when + 1.9) level = waitingPulse(t)
+    return { c: from.map((v, k) => Math.round(mix(v, to[k], x))), level }
+  }
+
+  /** What the monitor shows, or with `still` one of the app's other windows. */
+  window.screenAt = (t, still) => {
+    for (const q of ['#bg', '#flare', '#frame', '#words', '#end', '#grain']) show($(q), 0)
+    const second = t >= T.edge - 1
+    const app = still ?? (t > T.icon && !second ? 0 : -1)
+    show($('#one'), app < 0 ? 1 : 0)
+    if (app < 0) terminal(t, second)
+    document.querySelectorAll('.pane').forEach((p, i) => show(p, i === app ? 1 : 0))
+    show($('#edge'), second && app < 0 ? 1 : 0)
+  }
+  /** The light bars, for room.py: colour 0 to 255 and level 0 to 1. */
+  window.lightAt = light
+
+  async function draw(t) {
+    for (const q of ['#one', '#panes', '#edge']) show($(q), 0)
+    // The filmed room, with the glow a lens adds.
+    const file = `/bg/f${String(Math.round(t * 30)).padStart(5, '0')}.jpg`
+    await Promise.all(['#plain', '#bloom', '#streak'].map((q) => ($(q).src = file, $(q).decode())))
+    show($('#bg'), at(t, 0, 0.6) * (1 - at(t, T.icon - 0.35, T.icon - 0.05) * (1 - at(t, T.icon, T.icon + 0.1))) * Math.min(1, Math.abs(t - T.edge) / 0.3) * (1 - at(t, T.shrink, T.shrink + 0.5)))
+
+    // The screen's edge closes into the icon.
+    const frame = $('#frame'), closing = io(at(t, T.shrink, T.shrink + 1.2))
+    const w = mix(1920, 340, closing), h = mix(1080, 340, closing)
+    show(frame, at(t, T.shrink - 0.7, T.shrink))
+    Object.assign(frame.style, { width: w + 'px', height: h + 'px', borderWidth: mix(250, 340 * (300 / 1024), closing) + 'px', top: mix(540, 470, closing) + 'px' })
+    const spark = at(t, T.shrink + 1.1, T.shrink + 1.3) * (1 - out(at(t, T.shrink + 1.3, T.shrink + 2.4)))
+    frame.style.filter = `brightness(${1 + spark * 0.9}) drop-shadow(0 0 ${mix(40, 90, closing) + spark * 80}px rgb(110 90 255 / ${0.5 + spark * 0.4}))`
+    show($('#flare'), Math.max(spark, 0.22 * at(t, T.shrink + 1.2, T.shrink + 2)))
+    $('#flare').style.transform = `scaleX(${0.6 + out(at(t, T.shrink + 1.1, T.shrink + 2.6)) * 0.5})`
+
+    for (const { a, b, el } of words) {
+      const o = out(at(t, a, a + 0.35)) * (1 - at(t, b - 0.25, b))
+      show(el, o)
+      // Words switch on like a lamp: too bright first, then settling.
+      const hot = 1 - at(t, a, a + 0.9)
+      el.style.textShadow = `0 0 ${20 + hot * 50}px rgb(255 255 255 / ${0.12 + hot * 0.6}), 0 2px 30px #000`
+    }
+
+    const end = at(t, T.shrink + 0.9, T.shrink + 1.5)
+    show($('#end'), end)
+    $('#name').style.textShadow = `0 0 ${30 + (1 - end) * 60}px rgb(130 110 255 / ${mix(0.9, 0.35, end)})`
+    show($('#free'), at(t, T.shrink + 1.5, T.shrink + 2))
+    show($('#small'), at(t, T.shrink + 1.9, T.shrink + 2.4))
+  }
+
+  // ---- stepping ----
+  const first = new WeakMap()
+  /** CSS animations and transitions of the app windows follow the film's clock too. */
+  function hold(now) {
+    for (const f of document.querySelectorAll('iframe')) {
+      for (const a of f.contentDocument.getAnimations()) {
+        if (!first.has(a)) { first.set(a, now); a.pause() }
+        // The screen signal appears late, and its label then shows for five seconds.
+        const age = now - Math.max(first.get(a), f.id === 'glow' ? T.edge * 1000 + 300 : -Infinity)
+        if (age < 0) a.currentTime = 0
+        else if (age >= a.effect.getComputedTiming().endTime) a.finish()
+        else a.currentTime = age
+      }
+    }
+  }
+  const settle = () => new Promise((done) => clock.real(done, 0))
+  window.step = async (t) => {
+    clock.run(t * 1000)
+    await settle()
+    if (!screens) await draw(t)
+    hold(t * 1000)
+  }
+  // Start-up runs before zero, so every window is filled when the film begins.
+  for (let i = -40; i < 0; i++) {
+    clock.run(i * 100)
+    await settle()
+    if (i === -30) for (const f of document.querySelectorAll('iframe')) {
+      const button = [...f.contentDocument.querySelectorAll('nav button')].find((b) => b.textContent.trim() === f.dataset.page)
+      button?.click()
+    }
+    hold(i * 100)
+  }
+  await document.fonts.ready
+  window.length = T.end
+  window.ready = true
+</script>

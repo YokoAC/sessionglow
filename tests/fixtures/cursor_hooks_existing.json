@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "hooks": {
+    "afterFileEdit": [
+      {
+        "command": "./hooks/format.sh"
+      }
+    ],
+    "stop": [
+      {
+        "command": "./audit.sh",
+        "loop_limit": 10
+      }
+    ]
+  }
+}

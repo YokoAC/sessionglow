@@ -1,0 +1,26 @@
+{
+  "ver": "0.15.0",
+  "vid": 2412100,
+  "leds": {
+    "count": 60,
+    "pwr": 470,
+    "fps": 42,
+    "maxpwr": 850,
+    "maxseg": 32,
+    "seglc": [1, 1],
+    "lc": 1,
+    "rgbw": false,
+    "wv": 0,
+    "cct": 0
+  },
+  "name": "Desk strip",
+  "udpport": 21324,
+  "live": false,
+  "fxcount": 187,
+  "palcount": 71,
+  "arch": "esp32",
+  "brand": "WLED",
+  "product": "FOSS",
+  "mac": "aabbccddeeff",
+  "ip": "192.168.1.50"
+}

@@ -1,0 +1,310 @@
+/* Tokens from docs/design/README.md. */
+:root {
+  --ground: #15171c;
+  --sidebar: #111318;
+  --panel: #1e2128;
+  --raised: #262a33;
+  --line: #2a2f3a;
+  --line-strong: #4a5160;
+  --text: #e8eaee;
+  --text-2: #c3c8d1;
+  --muted: #a3aab6;
+  --ok: #30d158;
+  --warn: #ff9500;
+  --bad: #ff3b30;
+  --radius: 16px;
+  color-scheme: dark;
+}
+
+/* The colour of the current session state. Registered so it can fade. */
+@property --glow {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: transparent;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--ground);
+  color: var(--text);
+  font: 15px/22px 'Inter Variable', Inter, system-ui, sans-serif;
+  font-feature-settings: 'cv11', 'ss03';
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+p {
+  margin: 0;
+}
+
+h1 {
+  font-size: 26px;
+  line-height: 32px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.small {
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.strong {
+  font-weight: 600;
+}
+
+/* A checkbox with its label; the box's own margin is the indent. */
+.option {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  margin-left: -12px;
+}
+
+/* Section labels: quiet, sentence case. */
+.label {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  max-width: 1080px;
+}
+
+.page > header {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.card {
+  padding: 20px 24px;
+  border-radius: var(--radius);
+  background: var(--panel);
+  min-width: 0;
+}
+
+.columns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px;
+  align-items: flex-start;
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.grow {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.btn {
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 10px;
+  border: 1px solid var(--line-strong);
+  background: none;
+  transition:
+    background 120ms,
+    border-color 120ms;
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--raised);
+  border-color: #6a7282;
+}
+
+.btn.primary {
+  border-color: var(--text);
+  background: var(--text);
+  color: var(--ground);
+  font-weight: 600;
+}
+
+.btn.primary:hover:not(:disabled) {
+  background: #fff;
+  border-color: #fff;
+}
+
+/* Choice pills: the selected one is filled, per the mockups. */
+.pill {
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 22px;
+  border: 1px solid var(--line-strong);
+  background: none;
+}
+
+.pill:hover:not(:disabled) {
+  background: var(--raised);
+}
+
+.pill[aria-pressed='true'] {
+  border-color: var(--text);
+  background: var(--text);
+  color: var(--ground);
+  font-weight: 500;
+}
+
+input[type='checkbox'] {
+  width: 20px;
+  height: 20px;
+  margin: 12px;
+  flex: none;
+  accent-color: var(--text);
+}
+
+input[type='range'] {
+  width: 100%;
+  height: 44px;
+  margin: 0;
+  accent-color: var(--text);
+}
+
+input[type='text'],
+input[type='time'],
+input[type='number'] {
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line-strong);
+  background: var(--ground);
+}
+
+/* A lamp: a dot that glows in its own colour. Size comes from --size. */
+.orb {
+  flex: none;
+  width: var(--size, 12px);
+  height: var(--size, 12px);
+  border-radius: 50%;
+  background: var(--c);
+}
+
+.orb.lit {
+  box-shadow:
+    0 0 calc(var(--size, 12px) * 0.6) var(--c),
+    0 0 calc(var(--size, 12px) * 1.6) color-mix(in srgb, var(--c) 35%, transparent);
+}
+
+.orb.off {
+  background: none;
+  box-shadow: inset 0 0 0 2px var(--line-strong);
+}
+
+.orb.searching {
+  animation: sg-pulse 1.2s ease-in-out infinite;
+}
+
+/* The countdown is the one thing to look at while pairing. */
+.count {
+  flex: none;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  border: 2px solid var(--text);
+  display: grid;
+  place-items: center;
+  font-size: 20px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.note {
+  padding: 12px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.note.bad {
+  border-color: color-mix(in srgb, var(--bad) 60%, var(--line));
+  color: var(--text);
+}
+
+@keyframes sg-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.3;
+  }
+}
+
+@keyframes sg-blink {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0.08;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* The screen signal's window: only the light is drawn. */
+.see-through,
+.see-through body {
+  background: none;
+}

@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>States editor</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+<style>
+body{margin:0}
+a{color:#e8eaee}a:hover{color:#ffffff}
+button{font:inherit;cursor:pointer}
+@keyframes sg-pulse{0%,100%{opacity:1}50%{opacity:.3}}
+@keyframes sg-blink{0%,49%{opacity:1}50%,100%{opacity:.08}}
+@media (prefers-reduced-motion: reduce){.sg-lamp{animation:none !important}}
+</style>
+</helmet>
+<div style="min-height: 800px; display: flex; flex-wrap: wrap; background: #15171c; color: #e8eaee; font-family: Inter, system-ui, sans-serif; font-size: 15px; line-height: 22px">
+<nav aria-label="Sections" style="flex: 1 1 200px; box-sizing: border-box; padding: 24px 12px; background: #111318; display: flex; flex-direction: column; gap: 4px">
+<div style="padding: 0 12px 20px; font-weight: 700; font-size: 17px">sessionglow</div>
+<a href="Lamps.dc.html" style="display: flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: 8px; text-decoration: none; color: #c3c8d1">Lamps</a>
+<a href="Main.dc.html" aria-current="page" style="display: flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: 8px; text-decoration: none; background: #262a33; font-weight: 600">States</a>
+<a href="Sessions.dc.html" style="display: flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: 8px; text-decoration: none; color: #c3c8d1">Sessions and hooks</a>
+</nav>
+<main style="flex: 999 1 560px; min-width: 0; box-sizing: border-box; padding: 32px; display: flex; flex-direction: column; gap: 24px">
+<div style="display: flex; flex-direction: column; gap: 4px">
+<h1 style="margin: 0; font-size: 26px; line-height: 32px; font-weight: 700">States</h1>
+<p style="margin: 0; color: #a3aab6">Choose how each session state looks on your lamps.</p>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start">
+<div style="flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 8px">
+<sc-for list="{{ states }}" as="item" hint-placeholder-count="5">
+<button aria-pressed="{{ item.on }}" onClick="{{ item.pick }}" style="display: flex; align-items: center; gap: 14px; min-height: 68px; padding: 10px 14px; text-align: left; color: #e8eaee; border-radius: 12px; border: {{ item.border }}; background: {{ item.bg }}">
+<span aria-hidden="true" style="flex: none; width: 28px; height: 28px; border-radius: 50%; background: {{ item.color }}"></span>
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column">
+<span style="font-weight: 600">{{ item.name }}</span>
+<span style="font-size: 13px; line-height: 18px; color: #a3aab6">{{ item.when }}</span>
+</span>
+<span style="flex: none; font-size: 13px; color: #c3c8d1">{{ item.effectLabel }}</span>
+</button>
+</sc-for>
+<p style="margin: 8px 0 0; font-size: 13px; line-height: 18px; color: #a3aab6">With several sessions open, lamps show the most urgent state: needs input, then error, working, thinking, finished.</p>
+</div>
+<section aria-label="Edit state" style="flex: 1.3 1 380px; min-width: 0; box-sizing: border-box; padding: 24px; border-radius: 16px; background: #1e2128; display: flex; flex-direction: column; gap: 22px">
+<div style="display: flex; align-items: center; gap: 20px">
+<span class="sg-lamp" aria-hidden="true" style="flex: none; width: 64px; height: 64px; border-radius: 50%; background: {{ cur.color }}; box-shadow: 0 0 36px {{ cur.color }}; animation: {{ anim }}"></span>
+<div style="display: flex; flex-direction: column; gap: 2px">
+<h2 style="margin: 0; font-size: 20px; line-height: 26px; font-weight: 600">{{ cur.name }}</h2>
+<span style="font-size: 13px; line-height: 18px; color: #a3aab6">{{ cur.when }}</span>
+</div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px">
+<span style="font-size: 13px; font-weight: 600; color: #c3c8d1">Colour</span>
+<div style="display: flex; flex-wrap: wrap; gap: 4px">
+<sc-for list="{{ swatches }}" as="sw" hint-placeholder-count="9">
+<button aria-label="{{ sw.label }}" aria-pressed="{{ sw.on }}" onClick="{{ sw.pick }}" style="width: 44px; height: 44px; padding: 0; border: none; background: none; display: flex; align-items: center; justify-content: center">
+<span style="width: 30px; height: 30px; border-radius: 50%; background: {{ sw.hex }}; outline: {{ sw.ring }}; outline-offset: 3px"></span>
+</button>
+</sc-for>
+</div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px">
+<label for="bri" style="font-size: 13px; font-weight: 600; color: #c3c8d1">Brightness: {{ cur.bri }} %</label>
+<input id="bri" type="range" min="1" max="100" value="{{ cur.bri }}" onChange="{{ setBri }}" style="width: 100%; height: 44px; accent-color: #e8eaee">
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px">
+<span style="font-size: 13px; font-weight: 600; color: #c3c8d1">Effect</span>
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+<sc-for list="{{ effects }}" as="ef" hint-placeholder-count="4">
+<button aria-pressed="{{ ef.on }}" onClick="{{ ef.pick }}" style="min-height: 44px; padding: 0 16px; border-radius: 22px; color: {{ ef.fg }}; background: {{ ef.bg }}; border: {{ ef.border }}">{{ ef.label }}</button>
+</sc-for>
+</div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px">
+<span style="font-size: 13px; font-weight: 600; color: #c3c8d1">Speed (pulse and blink)</span>
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+<sc-for list="{{ speeds }}" as="sp" hint-placeholder-count="3">
+<button aria-pressed="{{ sp.on }}" onClick="{{ sp.pick }}" style="min-height: 44px; padding: 0 16px; border-radius: 22px; color: {{ sp.fg }}; background: {{ sp.bg }}; border: {{ sp.border }}">{{ sp.label }}</button>
+</sc-for>
+</div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 12px; padding-top: 4px">
+<button style="min-height: 44px; padding: 0 20px; border-radius: 10px; border: none; background: #e8eaee; color: #15171c; font-weight: 600">Preview on lamps</button>
+<button onClick="{{ reset }}" style="min-height: 44px; padding: 0 20px; border-radius: 10px; border: 1px solid #4a5160; background: none; color: #e8eaee">Reset to default</button>
+</div>
+</section>
+</div>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1200,"height":800}}'>
+class Component extends DCLogic {
+state = { sel: 'input', cfg: this.defaults() };
+defaults() {
+return {
+thinking: { color: '#40c8e0', effect: 'pulse', speed: 'slow', bri: 40 },
+working: { color: '#2f7bff', effect: 'steady', speed: 'medium', bri: 50 },
+input: { color: '#ff3b30', effect: 'blink', speed: 'medium', bri: 60 },
+done: { color: '#30d158', effect: 'flash', speed: 'medium', bri: 50 },
+error: { color: '#ff9500', effect: 'steady', speed: 'medium', bri: 50 }
+};
+}
+patch(p) {
+const cfg = Object.assign({}, this.state.cfg);
+cfg[this.state.sel] = Object.assign({}, cfg[this.state.sel], p);
+this.setState({ cfg: cfg });
+}
+renderVals() {
+const s = this.state;
+const meta = [
+['thinking', 'Thinking', 'Prompt sent, Claude is processing'],
+['working', 'Working', 'Claude is running tools'],
+['input', 'Needs input', 'Permission prompt or question'],
+['done', 'Finished', 'Turn complete, then lamps restore'],
+['error', 'Error', 'Turn failed, for example rate limit']
+];
+const fx = [['steady', 'Steady'], ['pulse', 'Pulse'], ['blink', 'Blink'], ['flash', 'Flash once']];
+const fxName = { steady: 'Steady', pulse: 'Pulse', blink: 'Blink', flash: 'Flash once' };
+const sw = [['#ff3b30', 'Red'], ['#ff9500', 'Orange'], ['#ffd60a', 'Yellow'], ['#30d158', 'Green'], ['#40c8e0', 'Cyan'], ['#2f7bff', 'Blue'], ['#a259ff', 'Purple'], ['#ff5fa2', 'Pink'], ['#ffffff', 'White']];
+const sp = [['slow', 'Slow'], ['medium', 'Medium'], ['fast', 'Fast']];
+const c = s.cfg[s.sel];
+const m = meta.find((x) => x[0] === s.sel);
+const dur = { slow: 3, medium: 1.6, fast: 0.7 }[c.speed];
+const anim = c.effect === 'pulse' ? 'sg-pulse ' + dur + 's ease-in-out infinite'
+: c.effect === 'blink' ? 'sg-blink ' + dur + 's linear infinite'
+: c.effect === 'flash' ? 'sg-blink 0.5s linear 3' : 'none';
+const pill = (on) => ({ on: on, fg: on ? '#15171c' : '#e8eaee', bg: on ? '#e8eaee' : 'transparent', border: on ? '1px solid #e8eaee' : '1px solid #4a5160' });
+return {
+anim: anim,
+cur: { name: m[1], when: m[2], color: c.color, bri: c.bri },
+states: meta.map((x) => ({ name: x[1], when: x[2], color: s.cfg[x[0]].color, effectLabel: fxName[s.cfg[x[0]].effect], on: x[0] === s.sel,
+border: x[0] === s.sel ? '1px solid #e8eaee' : '1px solid #2a2f3a', bg: x[0] === s.sel ? '#1e2128' : 'transparent',
+pick: () => this.setState({ sel: x[0] }) })),
+swatches: sw.map((x) => ({ hex: x[0], label: x[1], on: x[0] === c.color, ring: x[0] === c.color ? '2px solid #e8eaee' : '2px solid transparent', pick: () => this.patch({ color: x[0] }) })),
+effects: fx.map((x) => Object.assign({ label: x[1], pick: () => this.patch({ effect: x[0] }) }, pill(x[0] === c.effect))),
+speeds: sp.map((x) => Object.assign({ label: x[1], pick: () => this.patch({ speed: x[0] }) }, pill(x[0] === c.speed))),
+setBri: (e) => this.patch({ bri: Number(e.target.value) }),
+reset: () => this.patch(this.defaults()[s.sel])
+};
+}
+}
+</script>
+</body>
+</html>
