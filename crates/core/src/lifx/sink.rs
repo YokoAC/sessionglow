@@ -1,13 +1,13 @@
 //! The LIFX lamp sink: takes over the chosen bulbs, shows the state's look and
 //! gives the bulbs back exactly as they were. Same rules as the Hue sink (SPEC
-//! section 7), but effects run inside the bulb (`SetWaveform`), so there is no
-//! timer here: one burst of packets per state change.
+//! section 7), but effects run inside the bulb (`SetWaveform`): one burst of
+//! packets per state change. Only a glow needs a timer here.
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::mpsc;
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -15,7 +15,7 @@ use super::lan::Lan;
 use super::packet::{Hsbk, Message, PULSE, SINE, Serial, hex_to_hue_sat};
 use crate::config::{Effect, Speed, StateSettings, States};
 use crate::session::State;
-use crate::sink::Sink;
+use crate::sink::{Glow, Sink};
 
 /// A bulb to drive.
 #[derive(Debug, Clone)]
@@ -51,10 +51,14 @@ pub struct Driver {
     /// Brightness limit in percent.
     cap: u8,
     leave_off_lamps_off: bool,
+    glow_on_change: bool,
     states: States,
     /// Bulbs we took over, with their restore snapshot.
     taken: Vec<(Target, Before)>,
     shown: Option<StateSettings>,
+    glow: Glow,
+    /// When a glow wants its next step. The bulbs run the effects themselves.
+    next_at: Option<Instant>,
     /// The state last asked for, so new settings can be re-applied to it.
     current: Option<State>,
     /// Folder with one snapshot per bulb we drive, so a later start can give
@@ -68,6 +72,7 @@ impl Driver {
         bulbs: Vec<Target>,
         cap: u8,
         leave_off_lamps_off: bool,
+        glow_on_change: bool,
         states: States,
     ) -> Self {
         Self {
@@ -75,9 +80,12 @@ impl Driver {
             bulbs,
             cap,
             leave_off_lamps_off,
+            glow_on_change,
             states,
             taken: Vec::new(),
             shown: None,
+            glow: Glow::default(),
+            next_at: None,
             current: None,
             journal: None,
         }
@@ -132,18 +140,54 @@ impl Driver {
         if self.shown.as_ref().is_some_and(|s| same_look(s, &settings)) {
             return;
         }
+        // A tool call does not cut a glow short: it settles to the new look.
+        if self.glow.running() && state.is_busy() {
+            self.shown = Some(settings);
+            return;
+        }
         if self.taken.is_empty() {
             self.take_over();
         }
+        self.glow.stop();
+        self.next_at = None;
+        self.send(&settings);
+        self.shown = Some(settings);
+    }
+
+    fn send(&mut self, settings: &StateSettings) {
         for (bulb, before) in &self.taken {
-            for message in look(&settings, self.cap, bulb.color, before) {
+            for message in look(settings, self.cap, bulb.color, before) {
                 if let Err(e) = self.lan.set(bulb.addr, bulb.serial, &message) {
                     eprintln!("lifx: {}: {e}", bulb.label);
                     break;
                 }
             }
         }
-        self.shown = Some(settings);
+    }
+
+    pub fn next_at(&self) -> Option<Instant> {
+        self.next_at
+    }
+
+    /// Glow up once in the look of `state`, then go on with the current one.
+    pub fn glow(&mut self, state: State) {
+        if self.glow_on_change && self.shown.is_some() && self.glow.start(&self.states, state) {
+            self.glow_step();
+        }
+    }
+
+    /// Advance a running glow by one step.
+    pub fn glow_step(&mut self) {
+        self.next_at = None;
+        let Some(shown) = self.shown.clone() else {
+            return;
+        };
+        if let Some(look) = self.glow.step(&shown, self.cap) {
+            self.send(&look);
+            self.next_at = Some(Instant::now() + Duration::from_millis(look.transition_ms.into()));
+        } else if matches!(shown.effect, Effect::Pulse | Effect::Blink) {
+            self.send(&shown); // a lasting effect goes on from its start
+        }
     }
 
     pub fn restore(&mut self) {
@@ -158,6 +202,8 @@ impl Driver {
             }
         }
         self.shown = None;
+        self.glow.stop();
+        self.next_at = None;
         self.current = None;
     }
 
@@ -301,6 +347,7 @@ fn look(s: &StateSettings, cap: u8, color_bulb: bool, before: &Before) -> Vec<Me
 
 enum Command {
     Apply(State),
+    Glow(State),
     Restore,
     Configure(Box<States>),
     Stop,
@@ -327,7 +374,19 @@ impl LifxSink {
     pub fn spawn(mut driver: Driver) -> Self {
         let (commands, inbox) = mpsc::channel();
         let worker = std::thread::spawn(move || {
-            'run: while let Ok(first) = inbox.recv() {
+            'run: loop {
+                let received = match driver.next_at() {
+                    Some(at) => inbox.recv_timeout(at.saturating_duration_since(Instant::now())),
+                    None => inbox.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                };
+                let first = match received {
+                    Ok(command) => command,
+                    Err(RecvTimeoutError::Timeout) => {
+                        driver.glow_step();
+                        continue;
+                    }
+                    Err(RecvTimeoutError::Disconnected) => break,
+                };
                 let batch: Vec<_> = std::iter::once(first).chain(inbox.try_iter()).collect();
                 // Coalesce: of several queued targets only the latest matters.
                 let is_target = |c: &Command| matches!(c, Command::Apply(_) | Command::Restore);
@@ -337,6 +396,7 @@ impl LifxSink {
                         Command::Apply(state) if Some(i) == last_target => driver.apply(state),
                         Command::Restore if Some(i) == last_target => driver.restore(),
                         Command::Apply(_) | Command::Restore => {}
+                        Command::Glow(state) => driver.glow(state),
                         Command::Configure(states) => driver.reconfigure(*states),
                         Command::Stop => break 'run,
                     }
@@ -369,6 +429,10 @@ impl Sink for LifxSink {
     fn restore(&mut self) {
         self.send(Command::Restore);
     }
+
+    fn glow(&mut self, state: State) {
+        self.send(Command::Glow(state));
+    }
 }
 
 impl Drop for LifxSink {
@@ -386,7 +450,6 @@ impl Drop for LifxSink {
 mod tests {
     use super::*;
     use crate::lifx::mock::{MockBulb, WARM};
-    use std::time::Instant;
 
     fn target(mock: &MockBulb) -> Target {
         Target {
@@ -401,7 +464,7 @@ mod tests {
         let mut states = States::default();
         edit(&mut states);
         let bulbs = mocks.iter().map(|m| target(m)).collect();
-        Driver::new(Lan::new().unwrap(), bulbs, 60, true, states)
+        Driver::new(Lan::new().unwrap(), bulbs, 60, true, true, states)
     }
 
     /// #2f7bff at the 60 % limit.
@@ -491,6 +554,36 @@ mod tests {
             // SetColor ends the waveform and brings the old colour back.
             assert_eq!(mock.seen(), restored());
         }
+    }
+
+    #[test]
+    fn a_glow_swells_in_the_new_colour_and_the_effect_goes_on() {
+        let mock = MockBulb::start(1);
+        let mut d = driver(&[&mock], |_| {});
+        d.apply(State::NeedsInput); // pulses
+        let pulse = mock.seen();
+        d.glow(State::Working);
+        while d.next_at().is_some() {
+            d.glow_step();
+        }
+        let dim = Hsbk {
+            brightness: 9830, // a quarter of the 60 % limit
+            ..BLUE
+        };
+        let seen = mock.seen();
+        assert_eq!(
+            seen[..3],
+            [
+                set_color(dim, 500),
+                set_color(BLUE, 1000),
+                set_color(RED, 1800)
+            ]
+        );
+        assert_eq!(seen[3..], pulse);
+
+        d.glow(State::Done);
+        d.restore();
+        assert_eq!((d.next_at(), mock.look()), (None, (65535, WARM)));
     }
 
     #[test]

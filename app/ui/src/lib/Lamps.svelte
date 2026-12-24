@@ -187,7 +187,7 @@
           <input id="glow" type="checkbox" checked={hue.glow_on_change} aria-describedby="glow-hint" onchange={(e) => setOption({ glow_on_change: e.currentTarget.checked })} />
           <label for="glow">
             Glow up when a session changes, as in the Room
-            <span id="glow-hint" class="small muted hint">In the colour of its new state. Hue, IKEA and Home Assistant lamps.</span>
+            <span id="glow-hint" class="small muted hint">In the colour of its new state. Govee lamps jump instead of fading.</span>
           </label>
         </div>
         <div class="option">

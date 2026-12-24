@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use super::{Device, Lan, Rgb, Status};
 use crate::config::{Effect, Speed, StateSettings, States};
 use crate::session::State;
-use crate::sink::Sink;
+use crate::sink::{Glow, Sink};
 
 type Commands = Vec<(&'static str, Value)>;
 
@@ -28,10 +28,12 @@ pub struct Driver {
     /// Brightness limit in percent, for all lamps of the app.
     cap: u8,
     leave_off: bool,
+    glow_on_change: bool,
     states: States,
     /// Lamps we took over, as they were before: the restore snapshot.
     taken: Vec<(Ipv4Addr, Status)>,
     shown: Option<StateSettings>,
+    glow: Glow,
     /// The state last asked for, so new settings can be re-applied to it.
     current: Option<State>,
     phase: u32,
@@ -124,6 +126,7 @@ impl Driver {
         devices: Vec<Device>,
         cap: u8,
         leave_off: bool,
+        glow_on_change: bool,
         states: States,
     ) -> Self {
         Self {
@@ -131,9 +134,11 @@ impl Driver {
             devices,
             cap,
             leave_off,
+            glow_on_change,
             states,
             taken: Vec::new(),
             shown: None,
+            glow: Glow::default(),
             current: None,
             phase: 0,
             next_at: None,
@@ -159,17 +164,51 @@ impl Driver {
         if self.shown.as_ref().is_some_and(|s| same_look(s, &settings)) {
             return;
         }
+        // A tool call does not cut a glow short: it settles to the new look.
+        if self.glow.running() && state.is_busy() {
+            self.shown = Some(settings);
+            return;
+        }
         if self.taken.is_empty() {
             self.take_over();
         }
         self.shown = Some(settings);
         self.phase = 0;
+        self.glow.stop();
         self.send_frame();
     }
 
-    /// Advance the running effect by one step.
+    /// Glow up once in the look of `state`, then go on with the current one.
+    pub fn glow(&mut self, state: State) {
+        if self.glow_on_change && self.shown.is_some() && self.glow.start(&self.states, state) {
+            self.glow_step();
+        }
+    }
+
+    /// The LAN API cannot fade: dim, bright and back are three plain jumps.
+    fn glow_step(&mut self) {
+        let Some(shown) = &self.shown else { return };
+        self.phase = 0;
+        if let Some(look) = self.glow.step(shown, self.cap) {
+            let color = hex_rgb(&look.color);
+            let (commands, _) = frame(look.effect, look.speed, look.brightness, color, 0);
+            for (ip, _) in &self.taken {
+                for (cmd, data) in &commands {
+                    self.lan.send(*ip, cmd, data.clone());
+                }
+            }
+            self.next_at = Some(Instant::now() + Duration::from_millis(look.transition_ms.into()));
+        } else {
+            // The shown look again, this time confirmed: a lost packet must not leave the glow's colour.
+            self.send_frame();
+        }
+    }
+
+    /// Advance the running effect or glow by one step.
     pub fn phase(&mut self) {
-        if self.shown.is_some() {
+        if self.glow.running() {
+            self.glow_step();
+        } else if self.shown.is_some() {
             self.phase += 1;
             self.send_frame();
         }
@@ -185,6 +224,7 @@ impl Driver {
             }
         }
         self.shown = None;
+        self.glow.stop();
         self.current = None;
         self.next_at = None;
     }
@@ -297,6 +337,7 @@ fn frame(
 
 enum Command {
     Apply(State),
+    Glow(State),
     Restore,
     Configure(Box<(u8, States)>),
     Stop,
@@ -348,6 +389,7 @@ impl GoveeSink {
                         Command::Apply(state) if Some(i) == last_target => driver.apply(state),
                         Command::Restore if Some(i) == last_target => driver.restore(),
                         Command::Apply(_) | Command::Restore => {}
+                        Command::Glow(state) => driver.glow(state),
                         Command::Configure(new) => driver.reconfigure(new.0, new.1),
                         Command::Stop => break 'run,
                     }
@@ -384,12 +426,20 @@ pub fn spawn_all(config: &crate::Config) -> Vec<(Option<String>, GoveeSink)> {
     recover(&lan, &journal);
     let ids: Vec<String> = devices.iter().map(|d| d.id.clone()).collect();
     let (cap, leave_off) = (config.hue.max_brightness, config.hue.leave_off_lamps_off);
+    let glow = config.hue.glow_on_change;
     let mut sinks = Vec::new();
     for (scope, ids) in config.lamp_groups(&ids) {
         let own = devices.iter().filter(|d| ids.contains(&d.id));
         let own = own.cloned().collect();
-        let driver = Driver::new(lan.clone(), own, cap, leave_off, config.states.clone())
-            .with_journal(journal.clone());
+        let driver = Driver::new(
+            lan.clone(),
+            own,
+            cap,
+            leave_off,
+            glow,
+            config.states.clone(),
+        )
+        .with_journal(journal.clone());
         let sink = GoveeSink::spawn(driver);
         running.push(sink.commands.clone());
         sinks.push((scope, sink));
@@ -404,6 +454,10 @@ impl Sink for GoveeSink {
 
     fn restore(&mut self) {
         let _ = self.commands.send(Command::Restore);
+    }
+
+    fn glow(&mut self, state: State) {
+        let _ = self.commands.send(Command::Glow(state));
     }
 }
 
@@ -435,7 +489,8 @@ mod tests {
         let mut states = States::default();
         edit(&mut hue, &mut states);
         let (cap, leave_off) = (hue.max_brightness, hue.leave_off_lamps_off);
-        Driver::new(Arc::new(mock.lan()), devices, cap, leave_off, states)
+        let lan = Arc::new(mock.lan());
+        Driver::new(lan, devices, cap, leave_off, hue.glow_on_change, states)
     }
 
     /// The log once the device has handled everything sent so far: it works
@@ -600,6 +655,31 @@ mod tests {
         let (steady, more) = steps(Effect::Steady, 0);
         assert_eq!(steady, []);
         assert!(!more);
+    }
+
+    #[test]
+    fn a_glow_jumps_in_the_new_colour_and_the_look_comes_back() {
+        let mock = MockDevice::start();
+        let mut d = driver(&mock, |hue, _| hue.glow_on_change = true);
+        d.apply(State::Working);
+        mock.log();
+        d.glow(State::Done);
+        for _ in 0..2 {
+            d.phase();
+        }
+        let green = json!({ "color": { "r": 0x30, "g": 0xd1, "b": 0x58 }, "colorTemInKelvin": 0 });
+        let look = |color: Value, level: u8| {
+            sent(&[
+                ("turn", json!({ "value": 1 })),
+                ("colorwc", color),
+                ("brightness", json!({ "value": level })),
+            ])
+        };
+        let steps = [look(green.clone(), 15), look(green, 60), look(blue(), 60)];
+        assert_eq!(log(&d, &mock), steps.concat());
+        d.phase();
+        assert_eq!(log(&d, &mock), look(blue(), 60), "once more, confirmed");
+        assert_eq!(d.next_at(), None);
     }
 
     #[test]

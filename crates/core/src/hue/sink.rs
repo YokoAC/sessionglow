@@ -12,7 +12,7 @@ use super::client::{Bridge, Light};
 use super::color::hex_to_xy;
 use crate::config::{Effect, HueConfig, Speed, StateSettings, States};
 use crate::session::State;
-use crate::sink::Sink;
+use crate::sink::{Glow, Sink};
 
 /// The lamp logic, free of threads and clocks so tests can step it.
 pub struct Driver<B> {
@@ -27,8 +27,7 @@ pub struct Driver<B> {
     /// Escalation step of `needs_input` (`escalate`); 0 for every other state.
     level: u8,
     phase: u32,
-    /// A running `glow`: the look it glows in and its step (dim, swell, settle).
-    glow: Option<(StateSettings, u8)>,
+    glow: Glow,
     /// When the running effect or glow wants its next phase.
     next_at: Option<Instant>,
     /// Folder that holds one restore command per lamp we currently drive, so a
@@ -87,7 +86,7 @@ impl<B: Bridge> Driver<B> {
             current: None,
             level: 0,
             phase: 0,
-            glow: None,
+            glow: Glow::default(),
             next_at: None,
             journal: None,
         }
@@ -116,7 +115,7 @@ impl<B: Bridge> Driver<B> {
             return;
         }
         // A tool call does not cut a glow short: it settles to the new look.
-        if self.glow.is_some() && state.is_busy() {
+        if self.glow.running() && state.is_busy() {
             self.shown = Some(settings);
             return;
         }
@@ -125,48 +124,28 @@ impl<B: Bridge> Driver<B> {
         }
         self.shown = Some(settings);
         self.phase = 0;
-        self.glow = None;
+        self.glow.stop();
         self.send_frame();
     }
 
-    /// Glow up once in the look of `state`, over whatever is shown: dim, swell
-    /// to the brightness limit, and settle again. It starts from dim so that it
-    /// is seen on a lamp that is already at the limit, too. Tool calls come
-    /// quickly: they never cut a running glow short, other news does.
+    /// Glow up once in the look of `state`, then go on with the current one.
     pub fn glow(&mut self, state: State) {
-        let look = self.states.get(state).filter(|s| s.enabled);
-        if let Some(look) = look
-            && self.hue.glow_on_change
-            && self.shown.is_some()
-            && !(self.glow.is_some() && state.is_busy())
-        {
-            self.glow = Some((look.clone(), 0));
+        if self.hue.glow_on_change && self.shown.is_some() && self.glow.start(&self.states, state) {
             self.glow_step();
         }
     }
 
     fn glow_step(&mut self) {
-        let (Some((look, step)), Some(shown)) = (self.glow.take(), &self.shown) else {
-            return;
-        };
-        let cap = self.hue.max_brightness;
-        let (look, brightness, fade) = match step {
-            0 => (look.clone(), (look.brightness.min(cap) / 4).max(1), 500),
-            1 => (look, cap, 1000),
-            2 => (shown.clone(), shown.brightness.min(cap), 1800),
-            _ => {
-                // Settled; a lasting effect goes on from its start.
-                self.phase = 0;
-                self.next_at = None;
-                if matches!(shown.effect, Effect::Pulse | Effect::Blink) {
-                    self.send_frame();
-                }
-                return;
-            }
-        };
-        self.send(&steady(&look, brightness, fade));
-        self.glow = Some((look, step + 1));
-        self.next_at = Some(Instant::now() + Duration::from_millis(fade.into()));
+        let Some(shown) = &self.shown else { return };
+        self.phase = 0;
+        if let Some(look) = self.glow.step(shown, self.hue.max_brightness) {
+            self.send(&frame(&look, 100, 0).0);
+            self.next_at = Some(Instant::now() + Duration::from_millis(look.transition_ms.into()));
+        } else if matches!(shown.effect, Effect::Pulse | Effect::Blink) {
+            self.send_frame(); // a lasting effect goes on from its start
+        } else {
+            self.next_at = None;
+        }
     }
 
     /// `needs_input` has waited long enough for step `level` (0: back to the
@@ -180,7 +159,7 @@ impl<B: Bridge> Driver<B> {
 
     /// Advance the running effect by one step.
     pub fn phase(&mut self) {
-        if self.glow.is_some() {
+        if self.glow.running() {
             self.glow_step();
         } else if self.shown.is_some() {
             self.phase += 1;
@@ -198,7 +177,7 @@ impl<B: Bridge> Driver<B> {
             }
         }
         self.shown = None;
-        self.glow = None;
+        self.glow.stop();
         self.current = None;
         self.level = 0;
         self.next_at = None;
@@ -270,17 +249,6 @@ impl<B: Bridge> Driver<B> {
 fn same_look(a: &StateSettings, b: &StateSettings) -> bool {
     (&a.color, a.brightness, a.effect, a.speed, a.transition_ms)
         == (&b.color, b.brightness, b.effect, b.speed, b.transition_ms)
-}
-
-/// The light command for `look` held at `brightness`, faded to in `fade` ms.
-fn steady(look: &StateSettings, brightness: u8, fade: u32) -> Value {
-    let look = StateSettings {
-        brightness,
-        effect: Effect::Steady,
-        transition_ms: fade,
-        ..look.clone()
-    };
-    frame(&look, 100, 0).0
 }
 
 /// The light command for one step of a state's effect, and how long until the

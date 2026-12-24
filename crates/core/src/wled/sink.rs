@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use super::Client;
 use crate::config::{Effect, Speed, StateSettings, States};
 use crate::session::State;
-use crate::sink::Sink;
+use crate::sink::{Glow, Sink};
 
 // Effect ids from kno.wled.ge/features/effects.
 const FX_SOLID: u8 = 0;
@@ -40,13 +40,15 @@ pub struct Driver {
     /// Global brightness cap in percent.
     cap: u8,
     leave_off: bool,
+    glow_on_change: bool,
     states: States,
     taken: Option<Taken>,
     shown: Option<StateSettings>,
+    glow: Glow,
     /// The state last asked for, so new settings can be re-applied to it.
     current: Option<State>,
     phase: u32,
-    /// When flash once wants its next step. WLED runs the other effects itself.
+    /// When flash once or a glow wants its next step. WLED runs the other effects itself.
     next_at: Option<Instant>,
     /// Folder with one restore command per device we currently drive, so a
     /// later start can give it back if this process dies (see `recover`).
@@ -54,7 +56,7 @@ pub struct Driver {
 }
 
 impl Driver {
-    /// The brightness cap and the switched-off rule are the ones in `[hue]`:
+    /// The brightness cap, the switched-off rule and the glow are the ones in `[hue]`:
     /// they hold for every lamp system.
     pub fn new(client: Client, host: &str, config: &crate::Config) -> Self {
         Self {
@@ -62,9 +64,11 @@ impl Driver {
             host: host.to_owned(),
             cap: config.hue.max_brightness,
             leave_off: config.hue.leave_off_lamps_off,
+            glow_on_change: config.hue.glow_on_change,
             states: config.states.clone(),
             taken: None,
             shown: None,
+            glow: Glow::default(),
             current: None,
             phase: 0,
             next_at: None,
@@ -90,19 +94,49 @@ impl Driver {
         if self.shown.as_ref().is_some_and(|s| same_look(s, &settings)) {
             return;
         }
+        // A tool call does not cut a glow short: it settles to the new look.
+        if self.glow.running() && state.is_busy() {
+            self.shown = Some(settings);
+            return;
+        }
         if self.taken.is_none() {
             self.take_over();
         }
         if self.taken.is_some() {
             self.shown = Some(settings);
             self.phase = 0;
+            self.glow.stop();
             self.send_frame();
         }
     }
 
-    /// Advance flash once by one step.
+    /// Glow up once in the look of `state`, then go on with the current one.
+    pub fn glow(&mut self, state: State) {
+        if self.glow_on_change && self.shown.is_some() && self.glow.start(&self.states, state) {
+            self.glow_step();
+        }
+    }
+
+    fn glow_step(&mut self) {
+        let (Some(shown), Some(taken)) = (&self.shown, &self.taken) else {
+            return;
+        };
+        self.phase = 0;
+        if let Some(look) = self.glow.step(shown, self.cap) {
+            self.send(&frame(&look, 100, 0, taken).0);
+            self.next_at = Some(Instant::now() + Duration::from_millis(look.transition_ms.into()));
+        } else if matches!(shown.effect, Effect::Pulse | Effect::Blink) {
+            self.send_frame(); // a lasting effect goes on from its start
+        } else {
+            self.next_at = None;
+        }
+    }
+
+    /// Advance flash once or a glow by one step.
     pub fn phase(&mut self) {
-        if self.shown.is_some() {
+        if self.glow.running() {
+            self.glow_step();
+        } else if self.shown.is_some() {
             self.phase += 1;
             self.send_frame();
         }
@@ -118,6 +152,7 @@ impl Driver {
             }
         }
         self.shown = None;
+        self.glow.stop();
         self.current = None;
         self.next_at = None;
     }
@@ -307,6 +342,7 @@ pub fn recover(dir: &Path) {
 
 enum Command {
     Apply(State),
+    Glow(State),
     Restore,
     Configure(Box<(u8, States)>),
     Stop,
@@ -345,6 +381,7 @@ impl WledSink {
                         Command::Apply(state) if Some(i) == last_target => driver.apply(state),
                         Command::Restore if Some(i) == last_target => driver.restore(),
                         Command::Apply(_) | Command::Restore => {}
+                        Command::Glow(state) => driver.glow(state),
                         Command::Configure(new) => driver.reconfigure(new.0, new.1),
                         Command::Stop => break 'run,
                     }
@@ -366,6 +403,10 @@ impl Sink for WledSink {
 
     fn restore(&mut self) {
         let _ = self.commands.send(Command::Restore);
+    }
+
+    fn glow(&mut self, state: State) {
+        let _ = self.commands.send(Command::Glow(state));
     }
 }
 
@@ -502,6 +543,54 @@ mod tests {
                 (&json!(153), &json!(0))
             ]
         );
+    }
+
+    #[test]
+    fn a_glow_swells_in_the_new_colour_and_the_effect_goes_on() {
+        let mock = MockWled::start();
+        let before = mock.state();
+        let mut d = driver(&mock, |config| config.hue.glow_on_change = true);
+        d.glow(State::Done);
+        assert_eq!(mock.posts(), [] as [Value; 0], "nothing taken over");
+        d.apply(State::Compacting); // pulses
+        let pulse = mock.posts().remove(0);
+        d.glow(State::Done);
+        for _ in 0..3 {
+            d.phase();
+        }
+        assert_eq!(d.next_at(), None, "the strip animates by itself again");
+        let posts = mock.posts();
+        let steps: Vec<_> = posts[..3]
+            .iter()
+            .map(|p| {
+                (
+                    &p["bri"],
+                    &p["tt"],
+                    &p["seg"][0]["col"][0],
+                    &p["seg"][0]["fx"],
+                )
+            })
+            .collect();
+        let (green, purple) = (json!([48, 209, 88, 0]), pulse["seg"][0]["col"][0].clone());
+        let solid = json!(FX_SOLID);
+        assert_eq!(
+            steps,
+            [
+                (&json!(38), &json!(5), &green, &solid),
+                (&json!(153), &json!(10), &green, &solid),
+                (&json!(153), &json!(18), &purple, &solid),
+            ]
+        );
+        assert_eq!(posts[3], pulse);
+        d.glow(State::Done);
+        d.restore();
+        assert_eq!((d.next_at(), mock.state()), (None, before));
+
+        let mut off = driver(&mock, |_| {});
+        off.apply(State::Working);
+        mock.posts();
+        off.glow(State::Done);
+        assert_eq!(mock.posts(), [] as [Value; 0], "off unless switched on");
     }
 
     #[test]

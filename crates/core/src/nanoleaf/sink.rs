@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use super::client::{Info, Result};
 use crate::config::{Effect, HueConfig, Speed, StateSettings, States};
 use crate::session::State;
-use crate::sink::Sink;
+use crate::sink::{Glow, Sink};
 
 /// What the sink needs from a device; lets tests drive it without HTTP.
 pub trait Panel: Send {
@@ -33,6 +33,7 @@ pub struct Options {
     /// Global brightness cap in percent.
     pub max_brightness: u8,
     pub leave_off_lamps_off: bool,
+    pub glow_on_change: bool,
 }
 
 impl Options {
@@ -40,6 +41,7 @@ impl Options {
         Self {
             max_brightness: hue.max_brightness,
             leave_off_lamps_off: hue.leave_off_lamps_off,
+            glow_on_change: hue.glow_on_change,
         }
     }
 }
@@ -111,6 +113,7 @@ pub struct Driver<P> {
     states: States,
     taken: Vec<Taken>,
     shown: Option<StateSettings>,
+    glow: Glow,
     /// The state last asked for, so new settings can be re-applied to it.
     current: Option<State>,
     phase: u32,
@@ -161,6 +164,7 @@ impl<P: Panel> Driver<P> {
             states,
             taken: Vec::new(),
             shown: None,
+            glow: Glow::default(),
             current: None,
             phase: 0,
             next_at: None,
@@ -186,17 +190,52 @@ impl<P: Panel> Driver<P> {
         if self.shown.as_ref().is_some_and(|s| same_look(s, &settings)) {
             return;
         }
+        // A tool call does not cut a glow short: it settles to the new look.
+        if self.glow.running() && state.is_busy() {
+            self.shown = Some(settings);
+            return;
+        }
         if self.taken.is_empty() {
             self.take_over();
         }
         self.shown = Some(settings);
         self.phase = 0;
+        self.glow.stop();
         self.send_frame();
     }
 
-    /// Advance the timed fallback by one step.
+    /// Glow up once in the look of `state`, then go on with the current one.
+    pub fn glow(&mut self, state: State) {
+        if self.options.glow_on_change
+            && self.shown.is_some()
+            && self.glow.start(&self.states, state)
+        {
+            self.glow_step();
+        }
+    }
+
+    fn glow_step(&mut self) {
+        let Some(shown) = self.shown.clone() else {
+            return;
+        };
+        self.phase = 0;
+        if let Some(look) = self.glow.step(&shown, self.options.max_brightness) {
+            self.send(&look);
+            // The devices fade in whole seconds, so each step lasts that long.
+            let fade = Duration::from_secs(whole_seconds(look.transition_ms.into()));
+            self.next_at = Some(Instant::now() + fade);
+        } else if matches!(shown.effect, Effect::Pulse | Effect::Blink) {
+            self.send_frame(); // a lasting effect goes on from its start
+        } else {
+            self.next_at = None;
+        }
+    }
+
+    /// Advance the timed fallback or a glow by one step.
     pub fn phase(&mut self) {
-        if self.shown.is_some() {
+        if self.glow.running() {
+            self.glow_step();
+        } else if self.shown.is_some() {
             self.phase += 1;
             self.send_frame();
         }
@@ -216,6 +255,7 @@ impl<P: Panel> Driver<P> {
             }
         }
         self.shown = None;
+        self.glow.stop();
         self.current = None;
         self.next_at = None;
     }
@@ -257,7 +297,15 @@ impl<P: Panel> Driver<P> {
     }
 
     fn send_frame(&mut self) {
-        let Some(settings) = &self.shown else { return };
+        let Some(settings) = self.shown.clone() else {
+            return;
+        };
+        let wait = self.send(&settings);
+        self.next_at = wait.map(|wait| Instant::now() + wait);
+    }
+
+    /// Step `self.phase` of a look, to every device; the time until the next step.
+    fn send(&mut self, settings: &StateSettings) -> Option<Duration> {
         let mut wait = None;
         for taken in &mut self.taken {
             let (id, panel) = &self.panels[taken.index];
@@ -290,7 +338,7 @@ impl<P: Panel> Driver<P> {
             }
             wait = wait.or(next);
         }
-        self.next_at = wait.map(|wait| Instant::now() + wait);
+        wait
     }
 
     fn journal_file(&self, id: &str) -> Option<PathBuf> {
@@ -391,6 +439,10 @@ fn fade(colour: [u8; 3], low: u8, trans: u64, delay: u64, hex: bool) -> Value {
     json!({ "write": write })
 }
 
+fn whole_seconds(ms: u64) -> u64 {
+    (ms + 500) / 1000
+}
+
 /// The calls for one step of a state's look, and how long until the next
 /// step (`None`: settled, or the device animates by itself).
 fn frame(
@@ -405,7 +457,7 @@ fn frame(
     // The API takes whole seconds; shorter fades are left to the device.
     let lit = |brightness: u8, fade_ms: u64, with_colour: bool| {
         let mut body = json!({ "on": { "value": true }, "brightness": { "value": brightness } });
-        let seconds = (fade_ms + 500) / 1000;
+        let seconds = whole_seconds(fade_ms);
         if seconds > 0 {
             body["brightness"]["duration"] = json!(seconds);
         }
@@ -471,6 +523,7 @@ fn frame(
 
 enum Command {
     Apply(State),
+    Glow(State),
     Restore,
     Configure(Box<(Options, States)>),
     Stop,
@@ -519,6 +572,7 @@ impl NanoleafSink {
                         Command::Apply(state) if Some(i) == last_target => driver.apply(state),
                         Command::Restore if Some(i) == last_target => driver.restore(),
                         Command::Apply(_) | Command::Restore => {}
+                        Command::Glow(state) => driver.glow(state),
                         Command::Configure(new) => driver.reconfigure(new.0, new.1),
                         Command::Stop => break 'run,
                     }
@@ -550,6 +604,10 @@ impl Sink for NanoleafSink {
 
     fn restore(&mut self) {
         self.send(Command::Restore);
+    }
+
+    fn glow(&mut self, state: State) {
+        self.send(Command::Glow(state));
     }
 }
 
@@ -633,6 +691,38 @@ mod tests {
             ("state", json!({ "brightness": { "value": 70 } })),
             ("state", json!({ "on": { "value": true } })),
         ]
+    }
+
+    #[test]
+    fn a_glow_swells_in_the_new_colour_and_the_effect_goes_on() {
+        let fake = Fake::new(|_| {});
+        let mut d = driver(&fake, |options, _| options.glow_on_change = true);
+        d.apply(State::NeedsInput); // pulses by itself
+        let pulse = fake.calls();
+        d.glow(State::Done);
+        for _ in 0..3 {
+            d.phase();
+        }
+        assert_eq!(d.next_at(), None);
+        let calls = fake.calls();
+        let steps: Vec<_> = calls[..3]
+            .iter()
+            .map(|(_, b)| (&b["brightness"], &b["hue"]["value"]))
+            .collect();
+        let fade = |value: u8, seconds: u8| json!({ "value": value, "duration": seconds });
+        assert_eq!(
+            steps,
+            [
+                (&fade(15, 1), &json!(135)),
+                (&fade(60, 1), &json!(135)),
+                (&fade(60, 2), &json!(3)),
+            ]
+        );
+        assert_eq!(calls[3..], pulse);
+        d.glow(State::Done);
+        fake.calls();
+        d.restore();
+        assert_eq!((d.next_at(), fake.calls()), (None, scene_back()));
     }
 
     #[test]

@@ -150,9 +150,10 @@ pub fn spawn_all(config: &crate::Config) -> Vec<(Option<String>, LifxSink)> {
     let journal = crate::config::config_dir().join("restore-lifx");
     let leftovers = std::fs::read_dir(&journal).is_ok_and(|mut dir| dir.next().is_some());
     let (cap, leave_off) = (config.hue.max_brightness, config.hue.leave_off_lamps_off);
+    let glow = config.hue.glow_on_change;
     let driver = |bulbs| {
         let lan = Lan::new().map_err(|e| eprintln!("lifx: {e}")).ok()?;
-        let driver = Driver::new(lan, bulbs, cap, leave_off, config.states.clone());
+        let driver = Driver::new(lan, bulbs, cap, leave_off, glow, config.states.clone());
         Some(driver.with_journal(journal.clone()))
     };
     // Once and before any sink runs: a later one would undo what the first has set.
