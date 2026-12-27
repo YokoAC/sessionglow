@@ -492,6 +492,10 @@ fn tray_icon(colour: Option<[u8; 3]>) -> Image<'static> {
 /// Build the outputs from the current config. Blocking (bridge client); call
 /// from the main thread or a blocking task, never from async code.
 fn rebuild_sinks(app: &AppHandle) {
+    // One at a time: the old lamps must be back before the next snapshot, and the
+    // last rebuild must be the one that saw the last settings.
+    static REBUILDING: Mutex<()> = Mutex::new(());
+    let _one = REBUILDING.lock().unwrap();
     let shared = shared(app);
     let now = Instant::now();
     // Old lamp sinks first: they must restore the lamps before new ones snapshot them.

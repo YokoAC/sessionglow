@@ -91,10 +91,9 @@ fn show(app: &AppHandle, state: State, level: u8) {
     if look.is_null() {
         let _ = window.hide();
     } else {
-        cover(
-            &window,
-            &shared(app).config.lock().unwrap().screen.monitor.clone(),
-        );
+        // A statement of its own: `cover` waits for the main thread, which may want this lock.
+        let monitor = shared(app).config.lock().unwrap().screen.monitor.clone();
+        cover(&window, &monitor);
         let _ = window.show();
         hide_from_switcher(&window);
     }
