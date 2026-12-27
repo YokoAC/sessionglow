@@ -15,7 +15,7 @@ use super::lan::Lan;
 use super::packet::{Hsbk, Message, PULSE, SINE, Serial, hex_to_hue_sat};
 use crate::config::{Effect, Speed, StateSettings, States};
 use crate::session::State;
-use crate::sink::{Glow, Sink};
+use crate::sink::{Glow, Sink, journal_entry};
 
 /// A bulb to drive.
 #[derive(Debug, Clone)]
@@ -35,9 +35,6 @@ struct Before {
     color: Hsbk,
 }
 
-/// Same limit as the Hue journal: older entries would undo what the user has
-/// set by hand since.
-const JOURNAL_MAX_AGE: Duration = Duration::from_secs(12 * 60 * 60);
 const RESTORE_FADE_MS: u32 = 400;
 /// Saturated colours ignore kelvin; this is the documentation's example value.
 const KELVIN: u16 = 3500;
@@ -108,18 +105,13 @@ impl Driver {
             return;
         };
         for path in entries.flatten().map(|e| e.path()) {
-            let fresh = std::fs::metadata(&path)
-                .and_then(|m| m.modified())
-                .is_ok_and(|at| at.elapsed().is_ok_and(|age| age < JOURNAL_MAX_AGE));
-            let before = std::fs::read(&path)
-                .ok()
-                .and_then(|bytes| serde_json::from_slice::<Before>(&bytes).ok());
+            let before: Option<Before> = journal_entry(&path);
             let serial = path
                 .file_stem()
                 .and_then(|s| s.to_str())
                 .and_then(super::parse_serial);
-            match (fresh, before, serial) {
-                (true, Some(before), Some(serial)) => {
+            match (before, serial) {
+                (Some(before), Some(serial)) => {
                     if give_back(&mut self.lan, serial, &before) {
                         let _ = std::fs::remove_file(&path);
                     } else {
@@ -222,12 +214,16 @@ impl Driver {
         for bulb in self.bulbs.clone() {
             match self.lan.light(bulb.addr, bulb.serial) {
                 Ok(light) if light.power != 0 || !self.leave_off_lamps_off => {
+                    let file = self.journal_file(&bulb);
+                    let left = file.as_deref().and_then(journal_entry::<Before>);
+                    let (power, color) =
+                        left.map_or((light.power, light.color), |was| (was.power, was.color));
                     let before = Before {
                         addr: bulb.addr,
-                        power: light.power,
-                        color: light.color,
+                        power,
+                        color,
                     };
-                    if let Some(file) = self.journal_file(&bulb)
+                    if let Some(file) = file
                         && let Ok(body) = serde_json::to_vec(&before)
                         && let Err(e) = crate::config::write_private(&file, &body)
                     {
@@ -698,6 +694,25 @@ mod tests {
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         d.restore();
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_restore_does_not_make_the_state_colour_the_original() {
+        let dir =
+            std::env::temp_dir().join(format!("sessionglow-lifx-failed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mock = MockBulb::start(1);
+        let mut d = driver(&[&mock], |_| {}).with_journal(dir.clone());
+        d.apply(State::Working);
+        mock.edit(|bulb| bulb.lose = u32::MAX);
+        d.restore();
+        mock.edit(|bulb| bulb.lose = 0);
+        assert_eq!(mock.look(), (65535, BLUE), "still blue");
+
+        d.apply(State::Working);
+        d.restore();
+        assert_eq!(mock.look(), (65535, WARM));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

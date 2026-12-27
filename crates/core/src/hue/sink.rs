@@ -12,15 +12,17 @@ use super::client::{Bridge, Light};
 use super::color::hex_to_xy;
 use crate::config::{Effect, HueConfig, Speed, StateSettings, States};
 use crate::session::State;
-use crate::sink::{Glow, Sink};
+use crate::sink::{Glow, Sink, journal_entry};
 
 /// The lamp logic, free of threads and clocks so tests can step it.
 pub struct Driver<B> {
     bridge: B,
     hue: HueConfig,
     states: States,
-    /// Lamps we took over, as they were before: the restore snapshot.
-    taken: Vec<Light>,
+    /// Lamps we took over, each with the command that restores it.
+    taken: Vec<(Light, Value)>,
+    /// They have shown a colour of ours since.
+    recoloured: bool,
     shown: Option<StateSettings>,
     /// The state last asked for, so new settings can be re-applied to it.
     current: Option<State>,
@@ -34,10 +36,6 @@ pub struct Driver<B> {
     /// later start can give the lamps back if this process dies (see `recover`).
     journal: Option<PathBuf>,
 }
-
-/// Journal entries older than this are dropped unread: by then the user has
-/// set the lamps by hand, and an old snapshot would only undo that.
-const JOURNAL_MAX_AGE: Duration = Duration::from_secs(12 * 60 * 60);
 
 fn journal_file(dir: &Path, light_id: &str) -> Option<PathBuf> {
     // The id becomes a file name: accept the bridge's UUID form only.
@@ -58,15 +56,10 @@ pub fn recover(bridge: &impl Bridge, dir: &Path) {
         return;
     };
     for path in entries.flatten().map(|e| e.path()) {
-        let fresh = std::fs::metadata(&path)
-            .and_then(|m| m.modified())
-            .is_ok_and(|at| at.elapsed().is_ok_and(|age| age < JOURNAL_MAX_AGE));
-        let body = std::fs::read(&path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+        let body: Option<Value> = journal_entry(&path);
         let id = path.file_stem().and_then(|s| s.to_str());
-        match (fresh, body, id) {
-            (true, Some(body), Some(id)) => match bridge.put_light(id, &body) {
+        match (body, id) {
+            (Some(body), Some(id)) => match bridge.put_light(id, &body) {
                 Ok(()) => drop(std::fs::remove_file(&path)),
                 Err(e) => eprintln!("hue: could not restore a lamp from the last run: {e}"),
             },
@@ -82,6 +75,7 @@ impl<B: Bridge> Driver<B> {
             hue,
             states,
             taken: Vec::new(),
+            recoloured: false,
             shown: None,
             current: None,
             level: 0,
@@ -168,9 +162,9 @@ impl<B: Bridge> Driver<B> {
     }
 
     pub fn restore(&mut self) {
-        for light in std::mem::take(&mut self.taken) {
+        for (light, original) in std::mem::take(&mut self.taken) {
             // Keep the journal entry if the lamp could not be reached.
-            if self.put(&light, &restore_body(&light))
+            if self.put(&light, &original)
                 && let Some(file) = self.journal_file(&light.id)
             {
                 let _ = std::fs::remove_file(file);
@@ -198,17 +192,23 @@ impl<B: Bridge> Driver<B> {
 
     /// Snapshot the selected lamps that we are allowed to drive.
     fn take_over(&mut self) {
+        self.recoloured = false;
         for id in &self.hue.lights {
             match self.bridge.light(id) {
                 // On/off-only devices cannot show a state; off lamps stay off by default.
                 Ok(light) if light.dimmable() && (light.on.on || !self.hue.leave_off_lamps_off) => {
+                    let mut original = restore_body(&light);
                     if let Some(file) = self.journal_file(&light.id) {
-                        let body = restore_body(&light).to_string();
+                        if let Some(entry) = journal_entry(&file) {
+                            original = entry;
+                            self.recoloured = true;
+                        }
+                        let body = original.to_string();
                         if let Err(e) = crate::config::write_private(&file, body.as_bytes()) {
                             eprintln!("hue: restore journal: {e}");
                         }
                     }
-                    self.taken.push(light);
+                    self.taken.push((light, original));
                 }
                 Ok(_) => {}
                 Err(e) => eprintln!("hue: light {id}: {e}"),
@@ -223,13 +223,23 @@ impl<B: Bridge> Driver<B> {
         self.next_at = next.map(|wait| Instant::now() + wait);
     }
 
-    fn send(&self, body: &Value) {
-        // White lamps show brightness and the effect only; their white tone is left alone.
-        let mut white = body.clone();
-        white.as_object_mut().map(|o| o.remove("color"));
-        for light in &self.taken {
-            let body = if light.supports_color() { body } else { &white };
-            self.put(light, body);
+    fn send(&mut self, body: &Value) {
+        let ours = body.get("color").is_some();
+        self.recoloured |= ours;
+        for (light, original) in &self.taken {
+            let mut body = body.clone();
+            if !light.supports_color() {
+                // White lamps show brightness and the effect only; their white tone is left alone.
+                body.as_object_mut().map(|o| o.remove("color"));
+            } else if !ours && self.recoloured && body.get("dimming").is_some() {
+                // "Keep" means the lamp's own colour, not the one of the last state.
+                for key in ["color", "color_temperature"] {
+                    if let Some(own) = original.get(key) {
+                        body[key] = own.clone();
+                    }
+                }
+            }
+            self.put(light, &body);
         }
     }
 
@@ -643,6 +653,83 @@ mod tests {
         let (_, body) = fake.puts().remove(0);
         assert_eq!(body.get("color"), None);
         assert_eq!(body["dimming"]["brightness"], 40.0);
+    }
+
+    /// One lamp that shows what it is sent, and can be out of reach.
+    #[derive(Clone)]
+    struct Desk(Arc<Mutex<(Light, bool)>>);
+
+    impl Desk {
+        fn new() -> Self {
+            let light = Fake::default().light("light-desk").unwrap();
+            Self(Arc::new(Mutex::new((light, true))))
+        }
+        fn reachable(&self, yes: bool) {
+            self.0.lock().unwrap().1 = yes;
+        }
+        fn look(&self) -> Light {
+            self.0.lock().unwrap().0.clone()
+        }
+        fn driver(&self, states: States) -> Driver<Self> {
+            let hue = HueConfig {
+                lights: vec!["light-desk".into()],
+                ..Default::default()
+            };
+            Driver::new(self.clone(), hue, states)
+        }
+    }
+
+    impl Bridge for Desk {
+        fn light(&self, _: &str) -> Result<Light> {
+            Ok(self.look())
+        }
+        fn put_light(&self, _: &str, body: &Value) -> Result<()> {
+            let mut desk = self.0.lock().unwrap();
+            if !desk.1 {
+                return Err(crate::hue::HueError::Network("out of reach".into()));
+            }
+            if let Some(brightness) = body["dimming"]["brightness"].as_f64() {
+                desk.0.dimming.as_mut().unwrap().brightness = brightness;
+            }
+            if let Some(x) = body["color"]["xy"]["x"].as_f64() {
+                let xy = &mut desk.0.color.as_mut().unwrap().xy;
+                (xy.x, xy.y) = (x, body["color"]["xy"]["y"].as_f64().unwrap());
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_failed_restore_does_not_make_the_state_colour_the_original() {
+        let dir = std::env::temp_dir().join(format!("sessionglow-failed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let desk = Desk::new();
+        let before = desk.look();
+        let mut d = desk.driver(States::default()).with_journal(dir.clone());
+        d.apply(State::NeedsInput);
+        desk.reachable(false);
+        d.restore();
+        desk.reachable(true);
+        assert_ne!(desk.look(), before, "still red");
+
+        d.apply(State::NeedsInput);
+        d.restore();
+        assert_eq!(desk.look(), before);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn keep_colour_shows_the_lamps_own_colour_not_the_last_states() {
+        let desk = Desk::new();
+        let before = desk.look();
+        let mut states = States::default();
+        states.done.color = "keep".into();
+        let mut d = desk.driver(states);
+        d.apply(State::NeedsInput);
+        assert_ne!(desk.look().color, before.color);
+        d.apply(State::Done);
+        assert_eq!(desk.look().color, before.color);
     }
 
     fn brightness_steps(effect: Effect, steps: usize) -> (Vec<Value>, bool) {

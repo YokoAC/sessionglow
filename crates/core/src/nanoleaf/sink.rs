@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use super::client::{Info, Result};
 use crate::config::{Effect, HueConfig, Speed, StateSettings, States};
 use crate::session::State;
-use crate::sink::{Glow, Sink};
+use crate::sink::{Glow, Sink, journal_entry};
 
 /// What the sink needs from a device; lets tests drive it without HTTP.
 pub trait Panel: Send {
@@ -101,8 +101,8 @@ struct Taken {
     /// Index into `Driver::panels`.
     index: usize,
     before: Snapshot,
-    /// A temporary effect of ours is running on the device.
-    animating: bool,
+    /// It shows a colour or an effect of ours.
+    recoloured: bool,
 }
 
 /// The lamp logic, free of threads and clocks so tests can step it.
@@ -124,9 +124,6 @@ pub struct Driver<P> {
     journal: Option<PathBuf>,
 }
 
-/// Same rule as the Hue journal: after this the user has set the lights by hand.
-const JOURNAL_MAX_AGE: Duration = Duration::from_secs(12 * 60 * 60);
-
 fn journal_file(dir: &Path, id: &str) -> Option<PathBuf> {
     // The id becomes a file name: accept serial-number characters only.
     let safe = !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
@@ -140,18 +137,12 @@ pub fn recover<P: Panel>(panels: &[(String, P)], dir: &Path) {
         let Some(file) = journal_file(dir, id) else {
             continue;
         };
-        let Ok(bytes) = std::fs::read(&file) else {
-            continue;
-        };
-        let fresh = std::fs::metadata(&file)
-            .and_then(|m| m.modified())
-            .is_ok_and(|at| at.elapsed().is_ok_and(|age| age < JOURNAL_MAX_AGE));
-        match serde_json::from_slice::<Snapshot>(&bytes) {
-            Ok(before) if fresh => match give_back(panel, &before) {
+        match journal_entry::<Snapshot>(&file) {
+            Some(before) => match give_back(panel, &before) {
                 Ok(()) => drop(std::fs::remove_file(&file)),
                 Err(e) => eprintln!("nanoleaf: could not restore a device from the last run: {e}"),
             },
-            _ => drop(std::fs::remove_file(&file)),
+            None => drop(std::fs::remove_file(&file)),
         }
     }
 }
@@ -277,8 +268,13 @@ impl<P: Panel> Driver<P> {
             match panel.info() {
                 // Devices that are off stay off by default.
                 Ok(info) if info.state.on.value || !self.options.leave_off_lamps_off => {
-                    let before = Snapshot::of(&info);
+                    let mut before = Snapshot::of(&info);
+                    let mut recoloured = false;
                     if let Some(file) = self.journal_file(id) {
+                        if let Some(entry) = journal_entry(&file) {
+                            before = entry;
+                            recoloured = true;
+                        }
                         let body = serde_json::to_vec(&before).unwrap_or_default();
                         if let Err(e) = crate::config::write_private(&file, &body) {
                             eprintln!("nanoleaf: restore journal: {e}");
@@ -287,7 +283,7 @@ impl<P: Panel> Driver<P> {
                     self.taken.push(Taken {
                         index,
                         before,
-                        animating: false,
+                        recoloured,
                     });
                 }
                 Ok(_) => {}
@@ -314,21 +310,16 @@ impl<P: Panel> Driver<P> {
             let cap = self.options.max_brightness;
             let (calls, next) = frame(settings, cap, self.phase, colour, hex_palette(model));
             let sent = (|| {
-                // A look without a colour would leave our last effect running.
-                if self.phase == 0 && taken.animating && colour.is_none() {
+                // "Keep" means the device's own look, not the last state's.
+                if self.phase == 0 && taken.recoloured && colour.is_none() {
                     put_mode(panel, &taken.before.mode)?;
-                    taken.animating = false;
+                    taken.recoloured = false;
                 }
+                taken.recoloured |= colour.is_some();
                 for call in &calls {
                     match call {
-                        Call::State(body) => {
-                            panel.put_state(body)?;
-                            taken.animating &= colour.is_none();
-                        }
-                        Call::Effects(body) => {
-                            panel.put_effects(body)?;
-                            taken.animating = true;
-                        }
+                        Call::State(body) => panel.put_state(body)?,
+                        Call::Effects(body) => panel.put_effects(body)?,
                     }
                 }
                 Ok(())
@@ -938,6 +929,49 @@ mod tests {
         recover(&panels, &dir);
         assert_eq!(fake.calls(), []);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_restore_does_not_make_the_state_colour_the_original() {
+        let dir = std::env::temp_dir().join(format!(
+            "sessionglow-nanoleaf-failed-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mock = MockDevice::start();
+        // Under a scene the reported hue means nothing, and a restore leaves it.
+        let look = || {
+            let info = mock.info();
+            let (scene, state) = (&info["effects"]["select"], &info["state"]);
+            (scene.clone(), state["brightness"].clone())
+        };
+        let before = look();
+        let panels = vec![(ID.to_owned(), mock.client())];
+        let options = Options::of(&HueConfig::default());
+        let mut d = Driver::new(panels, options, States::default()).with_journal(dir.clone());
+        d.apply(State::Working);
+        let gone = crate::nanoleaf::Client::new("127.0.0.1:1", "x").unwrap();
+        let client = std::mem::replace(&mut d.panels[0].1, gone);
+        d.restore();
+        d.panels[0].1 = client;
+        assert_ne!(look(), before, "still blue");
+
+        d.apply(State::Working);
+        d.restore();
+        assert_eq!(look(), before);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn keep_colour_shows_the_own_scene_after_a_steady_colour_too() {
+        let fake = Fake::new(|_| {});
+        let mut d = driver(&fake, |_, states| states.done.color = "keep".into());
+        d.apply(State::Working);
+        fake.calls();
+        d.apply(State::Done);
+        let calls = fake.calls();
+        assert_eq!(calls[0], scene_back()[0]);
+        assert_eq!(calls.len(), 2);
     }
 
     #[test]

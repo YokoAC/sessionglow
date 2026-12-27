@@ -228,7 +228,7 @@ Per-state settings:
 | Setting | Values |
 |---|---|
 | `enabled` | on/off; a disabled state leaves the lamps untouched |
-| `color` | any colour via picker, or "keep lamp colour" |
+| `color` | any colour via picker, or "keep lamp colour": the one the lamp had before the takeover |
 | `brightness` | 1 to 100 %, limited by the global cap |
 | `effect` | `steady`, `pulse` (soft breathing), `blink` (hard on/off), `flash_once` (attention flash, then steady) |
 | `speed` | effect period, slow / medium / fast |
@@ -305,7 +305,7 @@ Quiet hours: a daily window in local time (may cross midnight) in which every ou
 - Brightness cap (default 60 %).
 - White-only lamps: selectable. They get the state's brightness and effect without a colour, and their white tone is left alone, so a steady state looks like plain light; pulse and blink are what make them useful. On/off-only devices (no dimming) are skipped. Checked on a real white lamp.
 - Quiet hours and a global pause toggle in the tray menu.
-- Restore journal: each lamp taken over gets a file in `restore/` under the config folder holding its restore command; a normal restore deletes it, and the next start replays files younger than 12 hours. This recovers lamps after a crash or shutdown. It assumes one sessionglow process per config folder.
+- Restore journal: each lamp taken over gets a file in `restore/` under the config folder holding its restore command; a normal restore deletes it, and the next start replays files younger than 12 hours. This recovers lamps after a crash or shutdown. An entry also stays when a lamp could not be reached for its restore; the next takeover then uses the entry as the original, not the state colour the lamp still shows. It assumes one sessionglow process per config folder.
 
 ### 7a. WLED
 

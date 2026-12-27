@@ -1,7 +1,26 @@
 //! Output sinks (SPEC section 9).
 
+use std::path::Path;
+use std::time::Duration;
+
+use serde::de::DeserializeOwned;
+
 use crate::config::{Effect, StateSettings, States};
 use crate::session::State;
+
+/// Older restore journal entries are not used: by then the user has set the
+/// lamps by hand, and an old snapshot would only undo that.
+const JOURNAL_MAX_AGE: Duration = Duration::from_secs(12 * 60 * 60);
+
+/// What a restore journal file says about a lamp. There is one while we drive
+/// the lamp, and after that only if the lamp could not be given back: then it
+/// still shows a state, and this, not its present look, is the original.
+pub(crate) fn journal_entry<T: DeserializeOwned>(file: &Path) -> Option<T> {
+    let age = file.metadata().ok()?.modified().ok()?.elapsed().ok()?;
+    let bytes = std::fs::read(file).ok()?;
+    let entry = serde_json::from_slice(&bytes).ok()?;
+    (age < JOURNAL_MAX_AGE).then_some(entry)
+}
 
 /// An output that shows the aggregate state.
 ///

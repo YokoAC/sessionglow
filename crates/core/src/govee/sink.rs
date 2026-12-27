@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use super::{Device, Lan, Rgb, Status};
 use crate::config::{Effect, Speed, StateSettings, States};
 use crate::session::State;
-use crate::sink::{Glow, Sink};
+use crate::sink::{Glow, Sink, journal_entry};
 
 type Commands = Vec<(&'static str, Value)>;
 
@@ -32,6 +32,8 @@ pub struct Driver {
     states: States,
     /// Lamps we took over, as they were before: the restore snapshot.
     taken: Vec<(Ipv4Addr, Status)>,
+    /// They have shown a colour of ours since.
+    recoloured: bool,
     shown: Option<StateSettings>,
     glow: Glow,
     /// The state last asked for, so new settings can be re-applied to it.
@@ -43,10 +45,6 @@ pub struct Driver {
     journal: Option<PathBuf>,
 }
 
-/// Same rule as the Hue journal: older entries would undo what the user has
-/// set by hand since.
-const JOURNAL_MAX_AGE: Duration = Duration::from_secs(12 * 60 * 60);
-
 /// Give back lamps that a killed or crashed run left in a state colour. An
 /// entry stays when its lamp does not answer, so the next start tries again.
 pub fn recover(lan: &Lan, dir: &Path) {
@@ -54,18 +52,13 @@ pub fn recover(lan: &Lan, dir: &Path) {
         return;
     };
     for path in entries.flatten().map(|e| e.path()) {
-        let fresh = std::fs::metadata(&path)
-            .and_then(|m| m.modified())
-            .is_ok_and(|at| at.elapsed().is_ok_and(|age| age < JOURNAL_MAX_AGE));
-        let status = std::fs::read(&path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<Status>(&bytes).ok());
+        let status: Option<Status> = journal_entry(&path);
         let ip = path
             .file_stem()
             .and_then(|s| s.to_str())
             .and_then(|s| s.parse::<Ipv4Addr>().ok());
-        match (fresh, status, ip) {
-            (true, Some(status), Some(ip)) if !give_back(lan, ip, &status) => {}
+        match (status, ip) {
+            (Some(status), Some(ip)) if !give_back(lan, ip, &status) => {}
             _ => drop(std::fs::remove_file(&path)),
         }
     }
@@ -73,13 +66,8 @@ pub fn recover(lan: &Lan, dir: &Path) {
 
 /// Put a lamp back as the snapshot says. False when it did not answer.
 fn give_back(lan: &Lan, ip: Ipv4Addr, was: &Status) -> bool {
-    // Both values go back as they were read: with a kelvin value the device
-    // returns to white mode, with 0 to the colour.
     let look = [
-        (
-            "colorwc",
-            json!({ "color": was.color, "colorTemInKelvin": was.kelvin }),
-        ),
+        own_tone(was),
         (
             "brightness",
             json!({ "value": was.brightness.clamp(1, 100) }),
@@ -94,13 +82,23 @@ fn give_back(lan: &Lan, ip: Ipv4Addr, was: &Status) -> bool {
     }
     let commands: Commands = [turn(true)].into_iter().chain(look).collect();
     lan.confirm(ip, &commands, |now| {
-        let same_tone = if was.kelvin == 0 {
-            now.color == was.color
-        } else {
-            now.kelvin == was.kelvin
-        };
-        now.on != 0 && now.brightness == was.brightness && same_tone
+        now.on != 0 && now.brightness == was.brightness && same_tone(now, was)
     })
+}
+
+/// Both values go back as they were read: with a kelvin value the device
+/// returns to white mode, with 0 to the colour.
+fn own_tone(was: &Status) -> (&'static str, Value) {
+    let tone = json!({ "color": was.color, "colorTemInKelvin": was.kelvin });
+    ("colorwc", tone)
+}
+
+fn same_tone(now: &Status, was: &Status) -> bool {
+    if was.kelvin == 0 {
+        now.kelvin == 0 && now.color == was.color
+    } else {
+        now.kelvin == was.kelvin
+    }
 }
 
 fn turn(on: bool) -> (&'static str, Value) {
@@ -137,6 +135,7 @@ impl Driver {
             glow_on_change,
             states,
             taken: Vec::new(),
+            recoloured: false,
             shown: None,
             glow: Glow::default(),
             current: None,
@@ -243,10 +242,15 @@ impl Driver {
     /// Snapshot the devices we are allowed to drive. One that does not answer
     /// is left alone: without a snapshot it could not be given back.
     fn take_over(&mut self) {
+        self.recoloured = false;
         for device in &self.devices {
             match self.lan.status(device.ip) {
-                Some(status) if status.on != 0 || !self.leave_off => {
+                Some(mut status) if status.on != 0 || !self.leave_off => {
                     if let Some(file) = self.journal_file(device.ip) {
+                        if let Some(entry) = journal_entry(&file) {
+                            status = entry;
+                            self.recoloured = true;
+                        }
                         let body = serde_json::to_vec(&status).unwrap_or_default();
                         if let Err(e) = crate::config::write_private(&file, &body) {
                             eprintln!("govee: restore journal: {e}");
@@ -265,12 +269,23 @@ impl Driver {
         let bright = settings.brightness.min(self.cap).clamp(1, 100);
         let color = hex_rgb(&settings.color);
         let (commands, next) = frame(settings.effect, settings.speed, bright, color, self.phase);
-        for (ip, _) in &self.taken {
+        self.recoloured |= color.is_some();
+        // "Keep" means the lamp's own tone, not the colour of the last state.
+        let own = color.is_none() && self.recoloured;
+        for (ip, was) in &self.taken {
             if self.phase == 0 {
+                let mut commands = commands.clone();
+                if own {
+                    commands.push(own_tone(was));
+                }
                 // The look itself must arrive; a lost effect step is made up
                 // for by the next one.
                 self.lan.confirm(*ip, &commands, |now| {
-                    now.on != 0 && now.brightness == bright && color.is_none_or(|c| now.color == c)
+                    let toned = color.is_none_or(|c| now.color == c);
+                    now.on != 0
+                        && now.brightness == bright
+                        && toned
+                        && (!own || same_tone(now, was))
                 });
             } else {
                 for (cmd, data) in &commands {
@@ -747,6 +762,38 @@ mod tests {
         d.restore();
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_restore_does_not_make_the_state_colour_the_original() {
+        let dir =
+            std::env::temp_dir().join(format!("sessionglow-govee-failed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (mock, gone) = (MockDevice::start(), MockDevice::start());
+        gone.silence();
+        let before = mock.status();
+        let mut d = driver(&mock, |_, _| {}).with_journal(dir.clone());
+        d.apply(State::NeedsInput);
+        let lan = std::mem::replace(&mut d.lan, Arc::new(gone.lan()));
+        d.restore();
+        d.lan = lan;
+        assert_ne!(mock.status(), before, "still red");
+
+        d.apply(State::NeedsInput);
+        d.restore();
+        assert_eq!(mock.status(), before);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn keep_colour_shows_the_lamps_own_tone_not_the_last_states() {
+        let mock = MockDevice::start();
+        let before = mock.status();
+        let mut d = driver(&mock, |_, states| states.done.color = "keep".into());
+        d.apply(State::NeedsInput);
+        assert_ne!(mock.status().kelvin, before.kelvin);
+        d.apply(State::Done);
+        assert_eq!(mock.status().kelvin, before.kelvin);
     }
 
     /// Thread, UDP and mock device together: state in, restore on drop.

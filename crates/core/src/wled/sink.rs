@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use super::Client;
 use crate::config::{Effect, Speed, StateSettings, States};
 use crate::session::State;
-use crate::sink::{Glow, Sink};
+use crate::sink::{Glow, Sink, journal_entry};
 
 // Effect ids from kno.wled.ge/features/effects.
 const FX_SOLID: u8 = 0;
@@ -21,16 +21,14 @@ const FX_BLINK: u8 = 1;
 /// "Fades between primary and secondary color"; speed.
 const FX_BREATHE: u8 = 2;
 
-/// Same age limit as the Hue journal: an older snapshot would only undo what
-/// the user has set by hand since.
-const JOURNAL_MAX_AGE: Duration = Duration::from_secs(12 * 60 * 60);
-
 /// What we need to know about a device we drive.
 struct Taken {
     /// The state object to send to get the device back as it was.
     restore: Value,
     segments: Vec<u64>,
     color: bool,
+    /// It has shown a colour of ours since.
+    recoloured: bool,
 }
 
 /// The lamp logic for one device, free of threads so tests can step it.
@@ -188,8 +186,15 @@ impl Driver {
             .flatten()
             .filter_map(|segment| segment["id"].as_u64())
             .collect();
-        let restore = restore_body(state);
+        let mut restore = restore_body(state);
+        let mut recoloured = false;
         if let Some(file) = self.journal_file() {
+            if let Some(mut entry) = journal_entry::<Value>(&file)
+                && entry["state"].is_object()
+            {
+                restore = entry["state"].take();
+                recoloured = true;
+            }
             let entry = json!({ "host": self.host, "state": restore }).to_string();
             if let Err(e) = crate::config::write_private(&file, entry.as_bytes()) {
                 eprintln!("wled: restore journal: {e}");
@@ -199,6 +204,7 @@ impl Driver {
             restore,
             segments,
             color: info.color(),
+            recoloured,
         });
     }
 
@@ -207,8 +213,12 @@ impl Driver {
             return;
         };
         let (body, next) = frame(settings, self.cap, self.phase, taken);
+        let ours = rgb(&settings.color).is_some();
         self.send(&body);
         self.next_at = next.map(|wait| Instant::now() + wait);
+        if let Some(taken) = &mut self.taken {
+            taken.recoloured |= ours;
+        }
     }
 
     fn send(&self, body: &Value) -> bool {
@@ -288,6 +298,15 @@ fn frame(s: &StateSettings, cap: u8, phase: u32, taken: &Taken) -> (Value, Optio
         .map(|id| {
             let mut segment = look.clone();
             segment["id"] = json!(id);
+            // "Keep" means the strip's own colours, not those of the last state.
+            let own = taken.restore["seg"].as_array().into_iter().flatten();
+            if s.color == "keep"
+                && taken.recoloured
+                && let Some(own) = own.into_iter().find(|own| own["id"] == *id)
+            {
+                segment["pal"] = own["pal"].clone();
+                segment["col"] = own["col"].clone();
+            }
             segment
         })
         .collect();
@@ -321,15 +340,9 @@ pub fn recover(dir: &Path) {
         return;
     };
     for path in entries.flatten().map(|e| e.path()) {
-        let fresh = std::fs::metadata(&path)
-            .and_then(|m| m.modified())
-            .is_ok_and(|at| at.elapsed().is_ok_and(|age| age < JOURNAL_MAX_AGE));
-        let entry = std::fs::read(&path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-            .unwrap_or_default();
-        match (fresh, entry["host"].as_str(), &entry["state"]) {
-            (true, Some(host), state) if state.is_object() => {
+        let entry: Value = journal_entry(&path).unwrap_or_default();
+        match (entry["host"].as_str(), &entry["state"]) {
+            (Some(host), state) if state.is_object() => {
                 match Client::new(host).and_then(|client| client.set_state(state)) {
                     Ok(()) => drop(std::fs::remove_file(&path)),
                     Err(e) => eprintln!("wled: could not restore {host} from the last run: {e}"),
@@ -689,6 +702,7 @@ mod tests {
             restore: Value::Null,
             segments: vec![0],
             color: false,
+            recoloured: false,
         };
         let (body, _) = frame(&States::default().needs_input, 100, 0, &white);
         assert_eq!(
@@ -737,6 +751,40 @@ mod tests {
         d.restore();
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_restore_does_not_make_the_state_colour_the_original() {
+        let dir =
+            std::env::temp_dir().join(format!("sessionglow-wled-failed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mock = MockWled::start();
+        let before = mock.state();
+        let mut d = driver(&mock, |_| {}).with_journal(dir.clone());
+        d.apply(State::NeedsInput);
+        d.client = Client::new(&closed_port()).unwrap();
+        d.restore();
+        d.client = mock.client();
+        assert_ne!(mock.state(), before, "still red");
+
+        d.apply(State::NeedsInput);
+        d.restore();
+        assert_eq!(mock.state(), before);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn keep_colour_shows_the_strips_own_colours_not_the_last_states() {
+        let mock = MockWled::start();
+        let before = mock.state();
+        let mut d = driver(&mock, |config| config.states.done.color = "keep".into());
+        d.apply(State::NeedsInput);
+        d.apply(State::Done);
+        let after = mock.state();
+        for id in 0..2 {
+            assert_eq!(after["seg"][id]["col"], before["seg"][id]["col"]);
+            assert_eq!(after["seg"][id]["pal"], before["seg"][id]["pal"]);
+        }
     }
 
     #[test]

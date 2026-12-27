@@ -35,10 +35,10 @@ pub(crate) struct MockWled {
     port: u16,
 }
 
-/// An address where nothing listens.
+/// An address where nothing listens. Not a port the system has just handed out and
+/// got back: the mock of another test could be given the same one.
 pub(crate) fn closed_port() -> String {
-    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-    format!("127.0.0.1:{}", listener.local_addr().unwrap().port())
+    "127.0.0.1:1".into()
 }
 
 impl MockWled {
