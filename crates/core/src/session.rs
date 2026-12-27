@@ -2,7 +2,7 @@
 //!
 //! Time is passed in as `Instant` so the lifecycle rules are testable without sleeping.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -112,6 +112,10 @@ pub const AWAY_AFTER: Duration = Duration::from_secs(60);
 /// is taken as over after this long.
 const COMPACTING_LIMIT: Duration = Duration::from_secs(5 * 60);
 
+/// A session that waits for the user sends nothing, so silence does not mean that
+/// it is gone. After this long it is taken as gone all the same.
+const WAITING_LIMIT: Duration = Duration::from_secs(12 * 60 * 60);
+
 impl Default for SessionConfig {
     fn default() -> Self {
         Self {
@@ -145,6 +149,9 @@ pub struct Session {
     pub subagents: BTreeMap<String, Subagent>,
     /// How full the context is, in percent, when the usage gauge is on.
     pub context: Option<u8>,
+    /// Who waits for the user: subagents by `agent_id`, `None` is the main
+    /// agent. Empty while waiting: not known, the prompt came as a notification.
+    asking: BTreeSet<Option<String>>,
 }
 
 #[derive(Debug, Clone)]
@@ -168,6 +175,7 @@ impl Session {
             history: VecDeque::from([(now, State::Idle)]),
             subagents: BTreeMap::new(),
             context: None,
+            asking: BTreeSet::new(),
         }
     }
 
@@ -181,6 +189,9 @@ impl Session {
             self.history.pop_front();
         }
         self.history.push_back((now, state));
+        if !state.waits_for_user() {
+            self.asking.clear();
+        }
         // The turn is over: whatever subagents it had are gone with it.
         if matches!(
             state,
@@ -439,6 +450,7 @@ impl Registry {
                         && let Some(id) = &ev.agent_id
                     {
                         s.subagents.remove(id);
+                        s.asking.remove(&ev.agent_id);
                     }
                 }
                 return;
@@ -471,7 +483,20 @@ impl Registry {
         let target = target
             .filter(|_| !(s.state == State::PlanReady && ev.hook_event_name == "Notification"));
         if let Some(state) = target {
-            s.set(state, now);
+            if !state.waits_for_user() {
+                s.asking.remove(&ev.agent_id);
+            } else if !ev.hook_event_name.ends_with("otification") {
+                s.asking.insert(ev.agent_id.clone());
+            }
+            // Another agent's tools do not answer an open prompt; a new turn does.
+            // shortcut: parallel tools of the asking agent itself look like the answer,
+            // telling them apart needs one more payload field (`tool_use_id`).
+            let still_open = state.is_busy()
+                && !s.asking.is_empty()
+                && !ev.hook_event_name.to_lowercase().contains("userprompt");
+            if !still_open {
+                s.set(state, now);
+            }
         }
         if let Some(id) = &ev.agent_id {
             let sub = s.subagents.entry(id.clone()).or_insert(Subagent {
@@ -554,8 +579,13 @@ impl Registry {
         }
         // A `done` still waiting to be seen is kept: its limit ends it, not silence.
         self.sessions.retain(|_, s| {
+            let limit = if s.state.waits_for_user() {
+                cfg.stale_after.max(WAITING_LIMIT)
+            } else {
+                cfg.stale_after
+            };
             s.state == State::Done && cfg.done_until_seen
-                || now.saturating_duration_since(s.last_seen) < cfg.stale_after
+                || now.saturating_duration_since(s.last_seen) < limit
         });
         for s in self.sessions.values_mut() {
             // A subagent whose stop event never came.
@@ -653,6 +683,59 @@ mod tests {
             t,
         );
         assert_eq!(state(&r), Some(State::Working));
+    }
+
+    #[test]
+    fn an_open_approval_outlasts_the_tools_of_other_agents() {
+        let t = Instant::now();
+        let by = |id: Option<&str>, ev: HookEvent| HookEvent {
+            agent_id: id.map(str::to_owned),
+            ..ev
+        };
+        let ask = |id| by(id, fixture!("permission_request"));
+        let ran = |id| by(id, fixture!("post_tool_use"));
+        let run = |events: &[HookEvent]| {
+            let mut r = Registry::default();
+            events.iter().for_each(|ev| r.apply(ev, t));
+            state(&r).unwrap()
+        };
+        let (main, a, b) = (None, Some("a"), Some("b"));
+        assert_eq!(run(&[ask(main), ran(a)]), State::NeedsInput);
+        assert_eq!(run(&[ask(main), ran(a), ran(main)]), State::Thinking);
+        assert_eq!(run(&[ask(a), ran(main), ran(b)]), State::NeedsInput);
+        // The reminder does not say whose prompt it is about.
+        let reminder = || fixture!("notification_permission_prompt");
+        assert_eq!(run(&[ask(a), reminder(), ran(a)]), State::Thinking);
+        assert_eq!(run(&[reminder(), ran(a)]), State::Thinking);
+        // Two open approvals: both must be answered.
+        assert_eq!(run(&[ask(a), ask(b), ran(b)]), State::NeedsInput);
+        assert_eq!(run(&[ask(a), ask(b), ran(b), ran(a)]), State::Thinking);
+        // Nobody is left to answer for: the asker ended, or a new turn began.
+        let ended = by(a, fixture!("pre_tool_use_subagent"));
+        let ended = HookEvent {
+            hook_event_name: "SubagentStop".into(),
+            ..ended
+        };
+        assert_eq!(run(&[ask(a), ended, ran(main)]), State::Thinking);
+        let prompt = fixture!("user_prompt_submit");
+        assert_eq!(run(&[ask(a), prompt]), State::Thinking);
+        assert_eq!(run(&[ask(a), fixture!("stop")]), State::Done);
+    }
+
+    #[test]
+    fn a_waiting_session_outlasts_the_stale_time_but_not_the_waiting_limit() {
+        let t = Instant::now();
+        for asked in [
+            fixture!("permission_request"),
+            fixture!("permission_request_plan"),
+        ] {
+            let mut r = Registry::default();
+            r.apply(&asked, t);
+            r.tick(t + WAITING_LIMIT - Duration::from_secs(1));
+            assert!(state(&r).is_some_and(State::waits_for_user));
+            r.tick(t + WAITING_LIMIT);
+            assert_eq!(state(&r), None, "its agent is gone");
+        }
     }
 
     #[test]

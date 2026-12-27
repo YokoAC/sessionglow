@@ -117,6 +117,8 @@ Fields used from the payload: `session_id`, `hook_event_name`, `cwd`, `agent_id`
 
 Events that carry `agent_id` still count for the session and also update a subagent entry inside it. `SubagentStart` creates the entry, `SubagentStop` removes it; both are installed. A session's subagents are cleared when its turn ends (finished, idle or error) and after `stale_after` without events. A subagent is labelled with its `agent_type` (for example "Explore"), or numbered when the agent gives none.
 
+An open approval stays `needs_input` (or `plan_ready`) while other agents of the session go on working: a tool event switches the session back to `thinking` or `working` only when it comes from the agent that asked (same `agent_id`, or none for the main agent), and with several open approvals only after the last one. A new prompt, the turn's end and an error always count. When only a notification reported the prompt, nobody knows who asked, and any tool event ends the wait. Limit: a parallel tool of the asking agent itself looks like the answer; telling them apart would need `tool_use_id`, which we do not read.
+
 Each session keeps its last 120 state changes (state and time only) in memory for the Sessions timeline. Nothing is written to disk.
 
 ### Projects and grouping
@@ -130,7 +132,7 @@ Several sessions in one folder are separate sessions with their own `session_id`
 ### Session lifecycle rules
 
 - `done` decays to `idle` after a configurable time (default 30 s). With "Finished stays lit until seen" (section 6) it waits for the user instead.
-- A session with no events for a configurable time (default 30 min) is dropped, to cover crashes where `SessionEnd` never arrives.
+- A session with no events for a configurable time (default 30 min) is dropped, to cover crashes where `SessionEnd` never arrives. A session that waits for the user sends nothing, so it is kept for 12 hours.
 - `PreToolUse` is frequent: the daemon must deduplicate so an unchanged state causes no bridge call.
 
 ### 5a. Other coding agents
