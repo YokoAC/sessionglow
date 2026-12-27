@@ -58,7 +58,7 @@ impl LifxConfig {
         }
     }
 
-    fn selected(&self) -> Vec<String> {
+    pub(crate) fn selected(&self) -> Vec<String> {
         let selected = self.bulbs.iter().filter(|b| b.selected);
         selected.map(|b| b.serial.clone()).collect()
     }

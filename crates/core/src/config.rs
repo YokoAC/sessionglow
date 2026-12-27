@@ -473,6 +473,17 @@ impl Config {
         write_private(path, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))
     }
 
+    /// A lamp of any system is connected and follows the sessions.
+    pub fn has_lamps(&self) -> bool {
+        !self.hue.lights.is_empty()
+            || !self.homeassistant.lights.is_empty()
+            || !self.dirigera.lights.is_empty()
+            || !self.wled.active().is_empty()
+            || !self.lifx.selected().is_empty()
+            || !self.govee.active().is_empty()
+            || self.nanoleaf.devices.iter().any(|d| d.enabled)
+    }
+
     /// Which lamps follow which sessions: (folder or `None` for all sessions,
     /// lamp ids). `selected` are the lamps of one system that follow the
     /// sessions; ids of other systems' lamps in a project are passed over. In
@@ -764,6 +775,34 @@ mod tests {
         assert_eq!(fs::read(&old).unwrap(), b"old");
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 2, "nothing left over");
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn lamps_of_every_system_count_when_they_follow() {
+        let has = |text: &str| Config::from_toml(text).unwrap().has_lamps();
+        assert!(!has(""));
+        let bulb = "serial = \"d073d5000001\"\naddress = \"192.168.1.30:56700\"\nlabel = \"\"\ncolor = true";
+        let govee = "[[govee.devices]]\nid = \"a\"\nip = \"192.168.1.23\"\nsku = \"H1\"";
+        let leaf = "[[nanoleaf.devices]]\nid = \"a\"\nname = \"\"\nmodel = \"\"\naddress = \"192.168.1.31:16021\"";
+        for follows in [
+            "[hue]\nlights = [\"a\"]",
+            "[homeassistant]\nlights = [\"light.a\"]",
+            "[dirigera]\nlights = [\"a\"]",
+            "[wled]\ndevices = [\"192.168.1.50\"]",
+            &format!("[[lifx.bulbs]]\n{bulb}\nselected = true"),
+            govee,
+            &format!("{leaf}\nenabled = true"),
+        ] {
+            assert!(has(follows), "{follows}");
+        }
+        for ignored in [
+            "[wled]\ndevices = [\"192.168.1.50\"]\npaused = [\"192.168.1.50\"]",
+            &format!("[[lifx.bulbs]]\n{bulb}\nselected = false"),
+            &format!("[govee]\npaused = [\"a\"]\n{govee}"),
+            &format!("{leaf}\nenabled = false"),
+        ] {
+            assert!(!has(ignored), "{ignored}");
+        }
     }
 
     #[test]

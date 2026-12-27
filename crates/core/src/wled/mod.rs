@@ -31,7 +31,7 @@ pub struct WledConfig {
 
 impl WledConfig {
     /// The devices that follow the sessions.
-    fn active(&self) -> Vec<String> {
+    pub(crate) fn active(&self) -> Vec<String> {
         let follows = |d: &&String| !self.paused.contains(d);
         self.devices.iter().filter(follows).cloned().collect()
     }

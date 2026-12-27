@@ -46,7 +46,7 @@ impl GoveeConfig {
     }
 
     /// The devices that follow the sessions.
-    fn active(&self) -> Vec<Device> {
+    pub(crate) fn active(&self) -> Vec<Device> {
         let follows = |d: &&Device| !self.paused.contains(&d.id);
         self.devices.iter().filter(follows).cloned().collect()
     }

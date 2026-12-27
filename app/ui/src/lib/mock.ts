@@ -30,11 +30,12 @@ const snap: Snapshot = {
   hue: {
     paired: !/unpaired|none/.test(location.search.replace('nanoleaf=none', '')),
     bridge_host: '192.168.1.20',
-    lights: ['l1', 'l2'],
+    lights: /unpaired|none/.test(location.search.replace('nanoleaf=none', '')) ? [] : ['l1', 'l2'],
     max_brightness: 60,
     leave_off_lamps_off: true,
     glow_on_change: false,
   },
+  has_lamps: true,
   quiet_hours: { enabled: false, start: '22:00', end: '07:00' },
   aggregation: { mode: 'priority', projects: [] },
   // ?escalation switches both on, for screenshots.
@@ -282,6 +283,9 @@ export async function invoke(cmd: string, args: Record<string, any> = {}): Promi
   if (cmd.startsWith('nanoleaf_')) return (await import('./lamps/nanoleaf.mock')).invoke(cmd, args)
   switch (cmd) {
     case 'snapshot':
+      snap.has_lamps =
+        [snap.hue.lights, wled.filter((d) => d.selected), lifxBulbs.filter((b) => b.selected), govee.devices].some((l) => l.length) ||
+        (!!ha.url && ha.lights.length > 0)
       return structuredClone(snap)
     case 'status':
       return structuredClone({ ...status, ...wait_status(), state: status.paused ? 'idle' : status.state })

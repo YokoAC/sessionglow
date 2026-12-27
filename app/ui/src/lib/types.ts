@@ -159,6 +159,8 @@ export interface Snapshot {
     /** Glow up when a session changes its state, as in the Room. */
     glow_on_change: boolean
   }
+  /** A lamp of any system follows the sessions. */
+  has_lamps: boolean
   quiet_hours: QuietHours
   aggregation: Aggregation
   escalation: Escalation

@@ -1,9 +1,12 @@
 <script lang="ts">
+  import { onMount } from 'svelte'
   import { call, message } from './api'
   import { app, reload } from './store.svelte'
   import { EFFECTS, SOUNDS, STATES, waitsForUser, type Escalation, type Sound, type StateName, type StateSettings } from './types'
 
   const snap = $derived(app.snap!)
+  // Lamps may have been added or unticked since the last reload.
+  onMount(reload)
 
   const swatches = [
     ['#ff3b30', 'Red'],
@@ -335,13 +338,13 @@
       {#if error}<p class="note bad" role="alert">{error}</p>{/if}
 
       <div class="line actions">
-        <button class="btn primary" disabled={!cur.enabled || previewing || !snap.hue.paired} onclick={preview}>
+        <button class="btn primary" disabled={!cur.enabled || previewing || !snap.has_lamps} onclick={preview}>
           {previewing ? 'Showing on lamps…' : 'Preview on lamps'}
         </button>
         <button class="btn" onclick={reset}>Reset to default</button>
       </div>
-      {#if !snap.hue.paired}
-        <p class="small muted">Connect a Hue Bridge under Lamps to preview.</p>
+      {#if !snap.has_lamps}
+        <p class="small muted">Connect and tick a lamp under Lamps to preview.</p>
       {/if}
     </section>
   </div>

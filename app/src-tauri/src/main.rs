@@ -593,6 +593,7 @@ fn snapshot(app: AppHandle) -> Value {
             "leave_off_lamps_off": config.hue.leave_off_lamps_off,
             "glow_on_change": config.hue.glow_on_change,
         },
+        "has_lamps": config.has_lamps(),
         "quiet_hours": config.quiet_hours,
         "aggregation": config.aggregation,
         "escalation": config.escalation,
