@@ -251,7 +251,7 @@ Off by default (`[escalation]`). While an output shows `needs_input` or `plan_re
 | 1 | after `after_minutes` (default 2) | same effect one speed faster, brightness 100 %; `steady` and `flash_once` become a medium pulse | again, if `repeat_sound` |
 | 2 | after a further `then_after_minutes` (default 10; 0 = no second step) | fast blink, brightness 100 % | again, if `repeat_sound` |
 
-The steps themselves are fixed; only the delays and the sound repeat are settings. The brightness limit applies as for any look. While paused or in quiet hours nothing is shown or played; afterwards the output resumes at the step the wait has reached. A preview shows the plain look. The desktop notification is not repeated. The timing is `config::Escalation::level`, the look `StateSettings::escalated`; an output is told through `Sink::escalate` only when its step changes.
+The steps themselves are fixed; only the delays and the sound repeat are settings. The brightness limit applies as for any look. While paused or in quiet hours nothing is shown or played; afterwards the output resumes at the step the wait has reached. A preview shows the plain look. The desktop notification is not repeated. The timing is `config::Escalation::level`, the look `StateSettings::escalated`; an output is told through `Sink::escalate` only when its step changes. Every lamp system follows the steps; tested against mocks for WLED, LIFX, Govee and Nanoleaf, not yet with real devices.
 
 ### Glow on a change
 

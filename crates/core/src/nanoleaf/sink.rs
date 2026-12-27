@@ -116,6 +116,8 @@ pub struct Driver<P> {
     glow: Glow,
     /// The state last asked for, so new settings can be re-applied to it.
     current: Option<State>,
+    /// Its escalation step (`escalate`).
+    level: u8,
     phase: u32,
     /// When the timed fallback wants its next step.
     next_at: Option<Instant>,
@@ -157,6 +159,7 @@ impl<P: Panel> Driver<P> {
             shown: None,
             glow: Glow::default(),
             current: None,
+            level: 0,
             phase: 0,
             next_at: None,
             journal: None,
@@ -173,8 +176,23 @@ impl<P: Panel> Driver<P> {
     }
 
     pub fn apply(&mut self, state: State) {
+        self.level = 0; // every new wait starts without escalation
+        self.draw(state);
+    }
+
+    /// A state that waits for the user has gone unanswered long enough for step
+    /// `level` (0: back to the plain look). The brightness limit holds as for any look.
+    pub fn escalate(&mut self, level: u8) {
+        if let Some(state) = self.current.filter(|s| s.waits_for_user()) {
+            self.level = level;
+            self.draw(state);
+        }
+    }
+
+    fn draw(&mut self, state: State) {
         self.current = Some(state);
-        let Some(settings) = self.states.get(state).filter(|s| s.enabled).cloned() else {
+        let enabled = self.states.get(state).filter(|s| s.enabled);
+        let Some(settings) = enabled.map(|s| s.escalated(self.level)) else {
             return self.restore();
         };
         // thinking and working share a look by default: keep the effect running.
@@ -258,7 +276,7 @@ impl<P: Panel> Driver<P> {
         self.states = states;
         if let Some(state) = self.current {
             self.shown = None;
-            self.apply(state);
+            self.draw(state);
         }
     }
 
@@ -514,6 +532,7 @@ fn frame(
 
 enum Command {
     Apply(State),
+    Escalate(u8),
     Glow(State),
     Restore,
     Configure(Box<(Options, States)>),
@@ -563,6 +582,7 @@ impl NanoleafSink {
                         Command::Apply(state) if Some(i) == last_target => driver.apply(state),
                         Command::Restore if Some(i) == last_target => driver.restore(),
                         Command::Apply(_) | Command::Restore => {}
+                        Command::Escalate(level) => driver.escalate(level),
                         Command::Glow(state) => driver.glow(state),
                         Command::Configure(new) => driver.reconfigure(new.0, new.1),
                         Command::Stop => break 'run,
@@ -595,6 +615,10 @@ impl Sink for NanoleafSink {
 
     fn restore(&mut self) {
         self.send(Command::Restore);
+    }
+
+    fn escalate(&mut self, level: u8) {
+        self.send(Command::Escalate(level));
     }
 
     fn glow(&mut self, state: State) {
@@ -682,6 +706,57 @@ mod tests {
             ("state", json!({ "brightness": { "value": 70 } })),
             ("state", json!({ "on": { "value": true } })),
         ]
+    }
+
+    #[test]
+    fn a_long_wait_speeds_the_effect_up_and_then_blinks() {
+        let fake = Fake::new(|_| {});
+        let dimmer = |_: &mut Options, states: &mut States| states.needs_input.brightness = 40;
+        let mut d = driver(&fake, dimmer);
+        // Brightness, then fade time and low point of the device's own effect.
+        let seen = || {
+            let mut looks = Vec::new();
+            for (kind, body) in fake.calls() {
+                if kind == "state" {
+                    looks.push((body["brightness"]["value"].clone(), None));
+                } else if let Some(write) = body.get("write") {
+                    let time = write["pluginOptions"][0]["value"].clone();
+                    let low = write["palette"][1]["brightness"].clone();
+                    looks.last_mut().unwrap().1 = Some((time, low));
+                }
+            }
+            looks
+        };
+        let look = |bright: u8, time: u8, low: u8| (json!(bright), Some((json!(time), json!(low))));
+        let (plain, blink) = (look(40, 20, 30), look(60, 1, 0));
+        d.apply(State::NeedsInput);
+        assert_eq!(seen(), std::slice::from_ref(&plain));
+        // Step 1: full brightness, capped at the 60 % limit, one speed faster.
+        d.escalate(1);
+        assert_eq!(seen(), [look(60, 13, 30)]);
+        d.escalate(1);
+        assert_eq!(seen(), [], "the same step again changes nothing");
+        // Step 2: fast blink. New settings keep the step.
+        d.escalate(2);
+        d.reconfigure(d.options, d.states.clone());
+        assert_eq!(seen(), [blink.clone(), blink.clone()]);
+        // Answered and asked again before the device caught up: a new wait.
+        d.apply(State::NeedsInput);
+        assert_eq!(seen(), std::slice::from_ref(&plain));
+        d.escalate(2);
+        d.escalate(0);
+        assert_eq!(seen(), [blink.clone(), plain]);
+        d.apply(State::Working);
+        d.escalate(2); // late call for a state that is gone: ignored
+        assert_eq!(seen(), [(json!(60), None)]);
+        d.restore();
+        assert_eq!(fake.calls(), scene_back());
+
+        let mut sink = NanoleafSink::spawn(driver(&fake, dimmer));
+        sink.apply(State::NeedsInput);
+        sink.escalate(2);
+        drop(sink);
+        assert_eq!(seen()[1], blink, "the sink passes the step on");
     }
 
     #[test]

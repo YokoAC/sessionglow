@@ -38,6 +38,8 @@ pub struct Driver {
     glow: Glow,
     /// The state last asked for, so new settings can be re-applied to it.
     current: Option<State>,
+    /// Its escalation step (`escalate`).
+    level: u8,
     phase: u32,
     /// When the running effect wants its next step.
     next_at: Option<Instant>,
@@ -139,6 +141,7 @@ impl Driver {
             shown: None,
             glow: Glow::default(),
             current: None,
+            level: 0,
             phase: 0,
             next_at: None,
             journal: None,
@@ -155,8 +158,23 @@ impl Driver {
     }
 
     pub fn apply(&mut self, state: State) {
+        self.level = 0; // every new wait starts without escalation
+        self.draw(state);
+    }
+
+    /// A state that waits for the user has gone unanswered long enough for step
+    /// `level` (0: back to the plain look). The brightness limit holds as for any look.
+    pub fn escalate(&mut self, level: u8) {
+        if let Some(state) = self.current.filter(|s| s.waits_for_user()) {
+            self.level = level;
+            self.draw(state);
+        }
+    }
+
+    fn draw(&mut self, state: State) {
         self.current = Some(state);
-        let Some(settings) = self.states.get(state).filter(|s| s.enabled).cloned() else {
+        let enabled = self.states.get(state).filter(|s| s.enabled);
+        let Some(settings) = enabled.map(|s| s.escalated(self.level)) else {
             return self.restore();
         };
         // thinking and working share a look by default: keep the effect running.
@@ -235,7 +253,7 @@ impl Driver {
         self.states = states;
         if let Some(state) = self.current {
             self.shown = None;
-            self.apply(state);
+            self.draw(state);
         }
     }
 
@@ -352,6 +370,7 @@ fn frame(
 
 enum Command {
     Apply(State),
+    Escalate(u8),
     Glow(State),
     Restore,
     Configure(Box<(u8, States)>),
@@ -404,6 +423,7 @@ impl GoveeSink {
                         Command::Apply(state) if Some(i) == last_target => driver.apply(state),
                         Command::Restore if Some(i) == last_target => driver.restore(),
                         Command::Apply(_) | Command::Restore => {}
+                        Command::Escalate(level) => driver.escalate(level),
                         Command::Glow(state) => driver.glow(state),
                         Command::Configure(new) => driver.reconfigure(new.0, new.1),
                         Command::Stop => break 'run,
@@ -469,6 +489,10 @@ impl Sink for GoveeSink {
 
     fn restore(&mut self) {
         let _ = self.commands.send(Command::Restore);
+    }
+
+    fn escalate(&mut self, level: u8) {
+        let _ = self.commands.send(Command::Escalate(level));
     }
 
     fn glow(&mut self, state: State) {
@@ -670,6 +694,60 @@ mod tests {
         let (steady, more) = steps(Effect::Steady, 0);
         assert_eq!(steady, []);
         assert!(!more);
+    }
+
+    #[test]
+    fn a_long_wait_speeds_the_effect_up_and_then_blinks() {
+        let mock = MockDevice::start();
+        let before = mock.status();
+        let dimmer = |_: &mut HueConfig, states: &mut States| states.needs_input.brightness = 40;
+        let mut d = driver(&mock, dimmer);
+        // Brightness, and whether the next step comes after about `ms`.
+        let shows = |d: &Driver, ms: u64| {
+            let wait = d.next_at().map(|at| at - Instant::now());
+            let about = |w: Duration| w.as_millis() <= ms.into() && w.as_millis() + 200 > ms.into();
+            (mock.status().brightness, wait.is_some_and(about))
+        };
+        let off = sent(&[("turn", json!({ "value": 0 }))]);
+        d.apply(State::NeedsInput);
+        assert_eq!(shows(&d, 2000), (40, true), "slow pulse");
+        // Step 1: full brightness, capped at the 60 % limit, one speed faster.
+        d.escalate(1);
+        assert_eq!(shows(&d, 1250), (60, true), "medium pulse");
+        log(&d, &mock);
+        d.escalate(1);
+        assert_eq!(log(&d, &mock), [], "the same step again changes nothing");
+        // Step 2: fast blink. New settings keep the step.
+        for new_settings in [false, true] {
+            if new_settings {
+                d.reconfigure(d.cap, d.states.clone());
+            } else {
+                d.escalate(2);
+            }
+            assert_eq!(shows(&d, 400), (60, true), "fast blink");
+            log(&d, &mock);
+            d.phase();
+            assert_eq!(log(&d, &mock), off);
+        }
+        // Answered and asked again before the lamp caught up: a new wait.
+        d.apply(State::NeedsInput);
+        assert_eq!((shows(&d, 2000), mock.status().on), ((40, true), 1));
+        d.escalate(2);
+        d.escalate(0);
+        assert_eq!(shows(&d, 2000), (40, true));
+        d.apply(State::Working);
+        d.escalate(2); // late call for a state that is gone: ignored
+        assert_eq!(d.next_at(), None);
+        d.restore();
+        assert_eq!(mock.status(), before);
+        mock.log();
+
+        let mut sink = GoveeSink::spawn(driver(&mock, dimmer));
+        sink.apply(State::NeedsInput);
+        sink.escalate(2);
+        drop(sink);
+        let full = ("brightness".to_owned(), json!({ "value": 60 }));
+        assert!(mock.log().contains(&full), "the sink passes the step on");
     }
 
     #[test]

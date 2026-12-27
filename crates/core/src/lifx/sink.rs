@@ -58,6 +58,8 @@ pub struct Driver {
     next_at: Option<Instant>,
     /// The state last asked for, so new settings can be re-applied to it.
     current: Option<State>,
+    /// Its escalation step (`escalate`).
+    level: u8,
     /// Folder with one snapshot per bulb we drive, so a later start can give
     /// the bulbs back if this process dies.
     journal: Option<PathBuf>,
@@ -84,6 +86,7 @@ impl Driver {
             glow: Glow::default(),
             next_at: None,
             current: None,
+            level: 0,
             journal: None,
         }
     }
@@ -124,8 +127,23 @@ impl Driver {
     }
 
     pub fn apply(&mut self, state: State) {
+        self.level = 0; // every new wait starts without escalation
+        self.draw(state);
+    }
+
+    /// A state that waits for the user has gone unanswered long enough for step
+    /// `level` (0: back to the plain look). The brightness limit holds as for any look.
+    pub fn escalate(&mut self, level: u8) {
+        if let Some(state) = self.current.filter(|s| s.waits_for_user()) {
+            self.level = level;
+            self.draw(state);
+        }
+    }
+
+    fn draw(&mut self, state: State) {
         self.current = Some(state);
-        let Some(settings) = self.states.get(state).filter(|s| s.enabled).cloned() else {
+        let enabled = self.states.get(state).filter(|s| s.enabled);
+        let Some(settings) = enabled.map(|s| s.escalated(self.level)) else {
             return self.restore();
         };
         // thinking and working share a look by default: keep the effect running.
@@ -205,7 +223,7 @@ impl Driver {
         self.states = states;
         if let Some(state) = self.current {
             self.shown = None;
-            self.apply(state);
+            self.draw(state);
         }
     }
 
@@ -343,6 +361,7 @@ fn look(s: &StateSettings, cap: u8, color_bulb: bool, before: &Before) -> Vec<Me
 
 enum Command {
     Apply(State),
+    Escalate(u8),
     Glow(State),
     Restore,
     Configure(Box<States>),
@@ -392,6 +411,7 @@ impl LifxSink {
                         Command::Apply(state) if Some(i) == last_target => driver.apply(state),
                         Command::Restore if Some(i) == last_target => driver.restore(),
                         Command::Apply(_) | Command::Restore => {}
+                        Command::Escalate(level) => driver.escalate(level),
                         Command::Glow(state) => driver.glow(state),
                         Command::Configure(states) => driver.reconfigure(*states),
                         Command::Stop => break 'run,
@@ -424,6 +444,10 @@ impl Sink for LifxSink {
 
     fn restore(&mut self) {
         self.send(Command::Restore);
+    }
+
+    fn escalate(&mut self, level: u8) {
+        self.send(Command::Escalate(level));
     }
 
     fn glow(&mut self, state: State) {
@@ -550,6 +574,60 @@ mod tests {
             // SetColor ends the waveform and brings the old colour back.
             assert_eq!(mock.seen(), restored());
         }
+    }
+
+    #[test]
+    fn a_long_wait_speeds_the_effect_up_and_then_blinks() {
+        let mock = MockBulb::start(1);
+        let dimmer = |states: &mut States| states.needs_input.brightness = 40;
+        let mut d = driver(&[&mock], dimmer);
+        // Brightness, then period and shape of the waveform.
+        let seen = || {
+            let mut looks = Vec::new();
+            for message in mock.seen() {
+                match message {
+                    Message::SetColor { color, .. } => looks.push((color.brightness, None)),
+                    Message::SetWaveform {
+                        period_ms,
+                        waveform,
+                        ..
+                    } => looks.last_mut().unwrap().1 = Some((period_ms, waveform)),
+                    _ => {}
+                }
+            }
+            looks
+        };
+        let plain = (26214, Some((4000, SINE)));
+        let blink = (39321, Some((800, PULSE)));
+        d.apply(State::NeedsInput);
+        assert_eq!(seen(), [plain]);
+        // Step 1: full brightness, capped at the 60 % limit, one speed faster.
+        d.escalate(1);
+        assert_eq!(seen(), [(39321, Some((2500, SINE)))]);
+        d.escalate(1);
+        assert_eq!(seen(), [], "the same step again changes nothing");
+        // Step 2: fast blink. New settings keep the step.
+        d.escalate(2);
+        d.reconfigure(d.states.clone());
+        assert_eq!(seen(), [blink, blink]);
+        // Answered and asked again before the bulb caught up: a new wait.
+        d.apply(State::NeedsInput);
+        assert_eq!(seen(), [plain]);
+        d.escalate(2);
+        d.escalate(0);
+        assert_eq!(seen(), [blink, plain]);
+        d.apply(State::Working);
+        d.escalate(2); // late call for a state that is gone: ignored
+        assert_eq!(seen(), [(39321, None)]);
+        d.restore();
+        assert_eq!(mock.look(), (65535, WARM));
+        mock.seen();
+
+        let mut sink = LifxSink::spawn(driver(&[&mock], dimmer));
+        sink.apply(State::NeedsInput);
+        sink.escalate(2);
+        drop(sink);
+        assert_eq!(seen()[1], blink, "the sink passes the step on");
     }
 
     #[test]

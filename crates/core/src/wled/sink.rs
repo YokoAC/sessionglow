@@ -45,6 +45,8 @@ pub struct Driver {
     glow: Glow,
     /// The state last asked for, so new settings can be re-applied to it.
     current: Option<State>,
+    /// Its escalation step (`escalate`).
+    level: u8,
     phase: u32,
     /// When flash once or a glow wants its next step. WLED runs the other effects itself.
     next_at: Option<Instant>,
@@ -68,6 +70,7 @@ impl Driver {
             shown: None,
             glow: Glow::default(),
             current: None,
+            level: 0,
             phase: 0,
             next_at: None,
             journal: None,
@@ -84,8 +87,23 @@ impl Driver {
     }
 
     pub fn apply(&mut self, state: State) {
+        self.level = 0; // every new wait starts without escalation
+        self.draw(state);
+    }
+
+    /// A state that waits for the user has gone unanswered long enough for step
+    /// `level` (0: back to the plain look). The brightness limit holds as for any look.
+    pub fn escalate(&mut self, level: u8) {
+        if let Some(state) = self.current.filter(|s| s.waits_for_user()) {
+            self.level = level;
+            self.draw(state);
+        }
+    }
+
+    fn draw(&mut self, state: State) {
         self.current = Some(state);
-        let Some(settings) = self.states.get(state).filter(|s| s.enabled).cloned() else {
+        let enabled = self.states.get(state).filter(|s| s.enabled);
+        let Some(settings) = enabled.map(|s| s.escalated(self.level)) else {
             return self.restore();
         };
         // thinking and working share a look by default: keep the effect running.
@@ -162,7 +180,7 @@ impl Driver {
         self.states = states;
         if let Some(state) = self.current {
             self.shown = None;
-            self.apply(state);
+            self.draw(state);
         }
     }
 
@@ -355,6 +373,7 @@ pub fn recover(dir: &Path) {
 
 enum Command {
     Apply(State),
+    Escalate(u8),
     Glow(State),
     Restore,
     Configure(Box<(u8, States)>),
@@ -394,6 +413,7 @@ impl WledSink {
                         Command::Apply(state) if Some(i) == last_target => driver.apply(state),
                         Command::Restore if Some(i) == last_target => driver.restore(),
                         Command::Apply(_) | Command::Restore => {}
+                        Command::Escalate(level) => driver.escalate(level),
                         Command::Glow(state) => driver.glow(state),
                         Command::Configure(new) => driver.reconfigure(new.0, new.1),
                         Command::Stop => break 'run,
@@ -416,6 +436,10 @@ impl Sink for WledSink {
 
     fn restore(&mut self) {
         let _ = self.commands.send(Command::Restore);
+    }
+
+    fn escalate(&mut self, level: u8) {
+        let _ = self.commands.send(Command::Escalate(level));
     }
 
     fn glow(&mut self, state: State) {
@@ -556,6 +580,55 @@ mod tests {
                 (&json!(153), &json!(0))
             ]
         );
+    }
+
+    #[test]
+    fn a_long_wait_speeds_the_effect_up_and_then_blinks() {
+        let mock = MockWled::start();
+        let before = mock.state();
+        let dimmer = |config: &mut Config| config.states.needs_input.brightness = 40;
+        let mut d = driver(&mock, dimmer);
+        let seen = || -> Vec<_> {
+            let look = |p: Value| {
+                (
+                    p["bri"].clone(),
+                    p["seg"][0]["fx"].clone(),
+                    p["seg"][0]["sx"].clone(),
+                )
+            };
+            mock.posts().into_iter().map(look).collect()
+        };
+        let plain = (json!(102), json!(FX_BREATHE), json!(48));
+        let blink = (json!(153), json!(FX_BLINK), json!(215));
+        d.apply(State::NeedsInput);
+        assert_eq!(seen(), std::slice::from_ref(&plain));
+        // Step 1: full brightness, capped at the 60 % limit, one speed faster.
+        d.escalate(1);
+        assert_eq!(seen(), [(json!(153), json!(FX_BREATHE), json!(128))]);
+        d.escalate(1);
+        assert_eq!(seen(), [], "the same step again changes nothing");
+        // Step 2: fast blink. New settings keep the step.
+        d.escalate(2);
+        d.reconfigure(d.cap, d.states.clone());
+        assert_eq!(seen(), [blink.clone(), blink.clone()]);
+        // Answered and asked again before the strip caught up: a new wait.
+        d.apply(State::NeedsInput);
+        assert_eq!(seen(), std::slice::from_ref(&plain));
+        d.escalate(2);
+        d.escalate(0);
+        assert_eq!(seen(), [blink.clone(), plain]);
+        d.apply(State::Working);
+        d.escalate(2); // late call for a state that is gone: ignored
+        assert_eq!(seen(), [(json!(153), json!(FX_SOLID), json!(128))]);
+        d.restore();
+        assert_eq!(mock.state(), before);
+        mock.posts();
+
+        let mut sink = WledSink::spawn(driver(&mock, dimmer));
+        sink.apply(State::NeedsInput);
+        sink.escalate(2);
+        drop(sink);
+        assert_eq!(seen()[1], blink, "the sink passes the step on");
     }
 
     #[test]
