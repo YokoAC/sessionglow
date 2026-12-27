@@ -74,6 +74,9 @@ enum HooksCommand {
     Uninstall {
         #[arg(long, default_value = "claude")]
         agent: String,
+        /// Disconnect every agent; the uninstaller runs this.
+        #[arg(long, conflicts_with = "agent")]
+        all: bool,
     },
 }
 
@@ -159,7 +162,12 @@ fn main() -> ExitCode {
         }
         return ExitCode::SUCCESS;
     }
-    let result = Config::load(&config::config_path()).and_then(|config| {
+    let config = match cli.command {
+        // Needs no settings, so broken ones must not keep the hooks in place.
+        Command::Hooks(HooksCommand::Uninstall { .. }) => Ok(Config::default()),
+        _ => Config::load(&config::config_path()),
+    };
+    let result = config.and_then(|config| {
         let port = cli.port.unwrap_or(config.server.port);
         match cli.command {
             Command::Serve => serve(port, &config),
@@ -271,7 +279,11 @@ fn install_hooks(command: HooksCommand, port: u16) -> Outcome {
             };
             println!("{hint}");
         }
-        HooksCommand::Uninstall { agent: name } => {
+        HooksCommand::Uninstall { all: true, .. } => {
+            Agent::uninstall_all()?;
+            println!("every agent is disconnected");
+        }
+        HooksCommand::Uninstall { agent: name, .. } => {
             let path = agent(&name)?.uninstall()?;
             println!("{name}: removed from {}", path.display());
         }

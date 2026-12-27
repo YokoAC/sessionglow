@@ -44,7 +44,9 @@ From each event of your agent it reads the session id, event name, working folde
 
 ## Remove it
 
-Under **Connectors**, open **Settings** of each connected agent and choose **Remove**. Then uninstall SessionGlow in Windows Settings.
+Uninstall SessionGlow in Windows Settings. This also disconnects your agents and removes the usage mod. Updating keeps them connected.
+
+To disconnect a single agent, open its **Settings** under **Connectors** and choose **Remove**.
 
 ## Limits
 

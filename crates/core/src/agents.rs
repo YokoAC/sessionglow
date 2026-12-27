@@ -184,14 +184,32 @@ impl Agent {
                 fs::remove_file(path).map_err(|e| format!("{}: {e}", path.display()))?;
             }
         } else if path.exists() {
-            let mut settings = hooks::read(path)?;
-            hooks::uninstall(&mut settings);
-            hooks::write(path, &settings)?;
-            if self == Agent::Claude {
-                remove_mod(&mod_dir(path))?;
+            let settings = hooks::read(path)?;
+            let mut without = settings.clone();
+            hooks::uninstall(&mut without);
+            // A file without anything of ours keeps even its layout.
+            if without != settings {
+                hooks::write(path, &without)?;
             }
         }
+        if self == Agent::Claude {
+            remove_mod(&mod_dir(path))?;
+        }
         Ok(())
+    }
+
+    /// Before the program itself is removed. One agent's unreadable file does
+    /// not keep the others connected; the error names every one that failed.
+    pub fn uninstall_all() -> Result<(), String> {
+        let failed: Vec<_> = Self::ALL
+            .into_iter()
+            .filter_map(|agent| agent.uninstall().err())
+            .collect();
+        if failed.is_empty() {
+            Ok(())
+        } else {
+            Err(failed.join("\n"))
+        }
     }
 }
 

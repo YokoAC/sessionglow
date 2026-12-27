@@ -362,6 +362,9 @@ pub fn uninstall(settings: &mut Value) {
     let Some(hooks) = settings.get_mut("hooks").and_then(Value::as_object_mut) else {
         return;
     };
+    if hooks.is_empty() {
+        return; // the user's own, we never leave one behind
+    }
     hooks.retain(|_, groups| {
         let Some(groups) = groups.as_array_mut() else {
             return true; // not a shape we wrote: leave it alone
