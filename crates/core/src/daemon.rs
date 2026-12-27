@@ -295,6 +295,13 @@ impl Daemon {
         old
     }
 
+    /// More outputs beside the ones that run: lamps may take a while to answer,
+    /// and nothing else should wait for them.
+    pub fn add_outputs(&mut self, outputs: Vec<Output>, now: Instant) {
+        self.outputs.extend(outputs);
+        self.refresh(now);
+    }
+
     pub fn set_session_config(&mut self, cfg: SessionConfig) {
         self.min_dwell = cfg.min_dwell;
         self.registry.set_config(cfg);
@@ -467,6 +474,19 @@ pub(crate) mod tests {
                 None
             ]
         );
+    }
+
+    #[test]
+    fn added_outputs_join_the_running_ones() {
+        let (mut d, first) = daemon();
+        let t = Instant::now();
+        d.handle(&ev("a", "PreToolUse"), t);
+        let late = Recorder::default();
+        d.add_outputs(vec![Output::all(late.clone())], t);
+        assert_eq!(late.take(), [Some(State::Working)], "the current state");
+        d.handle(&ev("a", "Stop"), t);
+        assert_eq!(first.take(), [Some(State::Working), Some(State::Done)]);
+        assert_eq!(late.take(), [Some(State::Done)]);
     }
 
     #[test]

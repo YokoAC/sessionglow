@@ -226,7 +226,9 @@ fn setup(app: &AppHandle) -> tauri::Result<()> {
         example: Mutex::new(Instant::now()),
         raised: Mutex::new(false),
     });
-    rebuild_sinks(app);
+    // Not here: lamps that do not answer would hold up the window and the hooks.
+    let handle = app.clone();
+    std::thread::spawn(move || rebuild_sinks(&handle));
     let handle = app.clone();
     std::thread::spawn(move || {
         if let Err(e) = screen::sync(&handle) {
@@ -490,7 +492,7 @@ fn tray_icon(colour: Option<[u8; 3]>) -> Image<'static> {
 }
 
 /// Build the outputs from the current config. Blocking (bridge client); call
-/// from the main thread or a blocking task, never from async code.
+/// from a blocking task or a thread, never from async code or the main thread.
 fn rebuild_sinks(app: &AppHandle) {
     // One at a time: the old lamps must be back before the next snapshot, and the
     // last rebuild must be the one that saw the last settings.
@@ -506,13 +508,17 @@ fn rebuild_sinks(app: &AppHandle) {
         .replace_outputs(Vec::new(), now);
     drop(old);
 
-    let config = shared.config.lock().unwrap().clone();
-    let mut outputs = vec![
+    // These need no lamp to answer.
+    let local = vec![
         Output::all(TraySink(app.clone())),
         Output::all(NotifySink(app.clone())),
         Output::all(SoundSink(app.clone(), State::Idle)),
         Output::all(screen::ScreenSink(app.clone(), State::Idle)),
     ];
+    shared.daemon.lock().unwrap().add_outputs(local, now);
+
+    let config = shared.config.lock().unwrap().clone();
+    let mut outputs = Vec::new();
     let mut handles = Vec::new();
     match hue::spawn_all(&config) {
         Ok(sinks) => {
@@ -554,8 +560,14 @@ fn rebuild_sinks(app: &AppHandle) {
         outputs.push(Output::scoped(scope, sink));
     }
     nanoleaf::outputs(&config, &mut outputs);
-    let none = shared.daemon.lock().unwrap().replace_outputs(outputs, now);
-    drop(none);
+    let mut daemon = shared.daemon.lock().unwrap();
+    daemon.add_outputs(outputs, Instant::now());
+    drop(daemon);
+    // A colour changed while the lamps were being asked reached none of the new sinks.
+    let latest = shared.config.lock().unwrap().clone();
+    if latest != config {
+        apply_states(app, &latest);
+    }
 }
 
 /// Change the config, validate, save. The closure edits a copy, so a rejected
