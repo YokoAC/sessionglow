@@ -257,13 +257,15 @@ pub struct HaClient {
 impl HaClient {
     pub fn new(url: &str, token: &str) -> Result<Self, String> {
         crate::hue::ensure_crypto();
-        let http = Client::builder()
+        let mut http = Client::builder()
             // The token goes to the address the user typed and nowhere else.
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(5))
-            .timeout(Duration::from_secs(15))
-            .build()
-            .map_err(|e| e.to_string())?;
+            .timeout(Duration::from_secs(15));
+        if is_local(url) {
+            http = http.no_proxy(); // one on the internet may only be reachable through it
+        }
+        let http = http.build().map_err(|e| e.to_string())?;
         Ok(Self {
             http,
             base: normalize(url)?,

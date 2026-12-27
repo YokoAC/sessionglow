@@ -100,6 +100,7 @@ pub fn address(input: &str) -> Option<String> {
 fn http() -> Result<reqwest::blocking::Client> {
     crate::hue::ensure_crypto();
     reqwest::blocking::Client::builder()
+        .no_proxy() // the token is in the URL, and the device is on the local network
         .connect_timeout(Duration::from_secs(3))
         .timeout(Duration::from_secs(5))
         .build()
