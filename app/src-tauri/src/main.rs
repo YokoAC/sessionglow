@@ -1009,10 +1009,9 @@ async fn wled_discover() -> Reply<Vec<wled::Device>> {
 #[tauri::command]
 async fn wled_add(app: AppHandle, host: String) -> Reply<()> {
     blocking(move || {
-        // Checked on a copy first: the device is asked before the config lock is taken.
-        let mut devices = shared(&app).config.lock().unwrap().wled.clone();
-        wled::add(&mut devices, &host)?;
-        update_config(&app, |config| config.wled = devices)?;
+        // Asked before the config lock is taken: this may take a while.
+        let host = wled::check(&host)?;
+        update_config(&app, |config| config.wled.add(host))?;
         rebuild_sinks(&app);
         Ok(())
     })
@@ -1110,7 +1109,9 @@ async fn govee_lamps(app: AppHandle, scan: bool) -> Reply<sessionglow_core::gove
         let listing = sessionglow_core::govee::listing(&current, scan)?;
         // The scan found an added lamp at a new address.
         if listing.config != current {
-            update_config(&app, |config| config.govee = listing.config.clone())?;
+            update_config(&app, |config| {
+                config.govee.readdress(&listing.config.devices);
+            })?;
             rebuild_sinks(&app);
         }
         Ok(listing)
@@ -1161,7 +1162,11 @@ async fn ha_connect(app: AppHandle, url: String, token: Option<String>) -> Reply
     blocking(move || {
         let mut ha = shared(&app).config.lock().unwrap().homeassistant.clone();
         let name = ha.connect(&url, token.as_deref())?;
-        update_config(&app, |config| config.homeassistant = ha)?;
+        // The lights may have been changed during the check.
+        update_config(&app, |config| {
+            config.homeassistant.url = ha.url;
+            config.homeassistant.token = ha.token;
+        })?;
         rebuild_sinks(&app);
         Ok(name)
     })

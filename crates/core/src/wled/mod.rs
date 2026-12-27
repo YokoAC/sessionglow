@@ -31,6 +31,12 @@ pub struct WledConfig {
 
 impl WledConfig {
     /// The devices that follow the sessions.
+    pub fn add(&mut self, host: String) {
+        if !self.devices.contains(&host) {
+            self.devices.push(host);
+        }
+    }
+
     pub(crate) fn active(&self) -> Vec<String> {
         let follows = |d: &&String| !self.paused.contains(d);
         self.devices.iter().filter(follows).cloned().collect()
@@ -164,8 +170,8 @@ pub fn describe(host: &str) -> Device {
     }
 }
 
-/// Check that a WLED device answers at `host` and add it to the config.
-pub fn add(config: &mut WledConfig, host: &str) -> Result<(), String> {
+/// Check that a WLED device answers at `host`; the address to `add`. Blocking.
+pub fn check(host: &str) -> Result<String, String> {
     let host = host.trim();
     if let Some(error) = describe(host).error {
         return Err(if error == BAD_HOST {
@@ -174,10 +180,7 @@ pub fn add(config: &mut WledConfig, host: &str) -> Result<(), String> {
             format!("No WLED device answered at {host}: {error}")
         });
     }
-    if !config.devices.iter().any(|d| d == host) {
-        config.devices.push(host.to_owned());
-    }
-    Ok(())
+    Ok(host.to_owned())
 }
 
 /// WLED devices that announce `_wled._tcp` on the local network. Blocking, 3 s.
@@ -234,20 +237,19 @@ mod tests {
     }
 
     #[test]
-    fn add_checks_the_device_and_rejects_bad_addresses() {
+    fn a_device_is_checked_and_added_once() {
         let mock = MockWled::start();
         let mut config = WledConfig::default();
-        add(&mut config, &format!(" {} ", mock.host())).unwrap();
-        add(&mut config, &mock.host()).unwrap();
+        config.add(check(&format!(" {} ", mock.host())).unwrap());
+        config.add(check(&mock.host()).unwrap());
         assert_eq!(config.devices, [mock.host()]);
 
         for bad in ["", "http://x", "a/b", "host:port", "a b", "x?y=1"] {
-            assert_eq!(add(&mut config, bad).unwrap_err(), BAD_HOST, "{bad}");
+            assert_eq!(check(bad).unwrap_err(), BAD_HOST, "{bad}");
         }
         let gone = mock::closed_port();
-        let error = add(&mut config, &gone).unwrap_err();
+        let error = check(&gone).unwrap_err();
         assert!(error.starts_with("No WLED device answered"), "{error}");
-        assert_eq!(config.devices.len(), 1);
     }
 
     #[test]

@@ -45,6 +45,16 @@ impl GoveeConfig {
         self.devices.iter().try_for_each(|d| on_lan(d.ip))
     }
 
+    /// Take over new addresses from a scan. A lamp that got one from the router
+    /// is still the same lamp; nothing else changes.
+    pub fn readdress(&mut self, found: &[Device]) {
+        for saved in &mut self.devices {
+            if let Some(now) = found.iter().find(|f| f.id == saved.id) {
+                *saved = now.clone();
+            }
+        }
+    }
+
     /// The devices that follow the sessions.
     pub(crate) fn active(&self) -> Vec<Device> {
         let follows = |d: &&Device| !self.paused.contains(&d.id);
@@ -340,12 +350,7 @@ fn list(lan: Option<(&Lan, bool)>, config: &GoveeConfig) -> Listing {
     let mut lamps = Vec::new();
     if let Some((lan, scan)) = lan {
         let found = if scan { lan.scan() } else { Vec::new() };
-        // A lamp that got a new address from the router is still the same lamp.
-        for saved in &mut config.devices {
-            if let Some(now) = found.iter().find(|f| f.id == saved.id) {
-                *saved = now.clone();
-            }
-        }
+        config.readdress(&found);
         let new = found
             .into_iter()
             .filter(|f| !config.devices.iter().any(|d| d.id == f.id));
@@ -371,6 +376,24 @@ pub fn probe(ip: &str) -> Result<Device, String> {
 mod tests {
     use super::mock::MockDevice;
     use super::*;
+
+    #[test]
+    fn new_addresses_leave_everything_else_as_it_is() {
+        let device = |id: &str, ip: &str| Device {
+            id: id.into(),
+            ip: ip.parse().unwrap(),
+            sku: "H6076".into(),
+        };
+        let mut config = GoveeConfig {
+            devices: vec![device("a", "192.168.1.2"), device("new", "192.168.1.3")],
+            paused: vec!["a".into()],
+        };
+        // The scan began before "new" was added and "removed" was removed.
+        config.readdress(&[device("a", "192.168.1.9"), device("removed", "192.168.1.4")]);
+        let devices = vec![device("a", "192.168.1.9"), device("new", "192.168.1.3")];
+        assert_eq!(config.devices, devices);
+        assert_eq!(config.paused, ["a"]);
+    }
 
     #[test]
     fn scan_finds_the_device_at_the_address_it_answered_from() {
