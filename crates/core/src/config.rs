@@ -1,5 +1,6 @@
 //! Configuration file and Hue credential storage (SPEC sections 6, 7 and 10).
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use std::{fs, io};
@@ -595,17 +596,22 @@ pub fn bridge_cert_path() -> PathBuf {
 }
 
 /// Write a file only the user can read (the config may hold the fallback key).
+/// Through a temporary file, so a crash leaves the old content or the new one.
 pub fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
-    fs::write(path, bytes)?;
+    let temp = path.with_extension("tmp");
+    let mut file = fs::File::create(&temp)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
     }
-    Ok(())
+    file.write_all(bytes)?;
+    file.sync_all()?; // on the disk before it takes the old file's place
+    drop(file);
+    fs::rename(&temp, path)
 }
 
 #[cfg(test)]
@@ -743,6 +749,21 @@ mod tests {
 
         let twice = format!("{text}\n[[aggregation.projects]]\npath = \"D:/x\"\nlights = [\"b\"]");
         assert!(Config::from_toml(&twice).is_err());
+    }
+
+    #[test]
+    fn saving_never_touches_the_old_file_before_the_new_one_is_complete() {
+        let dir = std::env::temp_dir().join(format!("sessionglow-save-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let (path, old) = (dir.join("config.toml"), dir.join("old"));
+        write_private(&path, b"old").unwrap();
+        // A second name for the same file: writing in place would show here.
+        fs::hard_link(&path, &old).unwrap();
+        write_private(&path, b"new").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"new");
+        assert_eq!(fs::read(&old).unwrap(), b"old");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2, "nothing left over");
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
