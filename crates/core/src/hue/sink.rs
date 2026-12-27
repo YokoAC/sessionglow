@@ -26,7 +26,7 @@ pub struct Driver<B> {
     shown: Option<StateSettings>,
     /// The state last asked for, so new settings can be re-applied to it.
     current: Option<State>,
-    /// Escalation step of `needs_input` (`escalate`); 0 for every other state.
+    /// Its escalation step (`escalate`).
     level: u8,
     phase: u32,
     glow: Glow,
@@ -96,9 +96,20 @@ impl<B: Bridge> Driver<B> {
     }
 
     pub fn apply(&mut self, state: State) {
-        if self.current != Some(state) {
-            self.level = 0; // a new state starts without escalation
+        self.level = 0; // every new wait starts without escalation
+        self.draw(state);
+    }
+
+    /// A state that waits for the user has gone unanswered long enough for step
+    /// `level` (0: back to the plain look). The brightness limit holds as for any look.
+    pub fn escalate(&mut self, level: u8) {
+        if let Some(state) = self.current.filter(|s| s.waits_for_user()) {
+            self.level = level;
+            self.draw(state);
         }
+    }
+
+    fn draw(&mut self, state: State) {
         self.current = Some(state);
         let enabled = self.states.get(state).filter(|s| s.enabled);
         let Some(settings) = enabled.map(|s| s.escalated(self.level)) else {
@@ -142,15 +153,6 @@ impl<B: Bridge> Driver<B> {
         }
     }
 
-    /// `needs_input` has waited long enough for step `level` (0: back to the
-    /// plain look). The brightness limit holds as for any look.
-    pub fn escalate(&mut self, level: u8) {
-        if let Some(state) = self.current.filter(|s| s.waits_for_user()) {
-            self.level = level;
-            self.apply(state);
-        }
-    }
-
     /// Advance the running effect by one step.
     pub fn phase(&mut self) {
         if self.glow.running() {
@@ -173,7 +175,6 @@ impl<B: Bridge> Driver<B> {
         self.shown = None;
         self.glow.stop();
         self.current = None;
-        self.level = 0;
         self.next_at = None;
     }
 
@@ -186,7 +187,7 @@ impl<B: Bridge> Driver<B> {
         self.states = states;
         if let Some(state) = self.current {
             self.shown = None;
-            self.apply(state);
+            self.draw(state);
         }
     }
 
@@ -857,6 +858,13 @@ mod tests {
         // A new wait starts over; so does any other state.
         d.escalate(0);
         assert_eq!(brightness(&fake), [json!(40.0)]);
+        d.escalate(2);
+        d.apply(State::NeedsInput);
+        assert_eq!(
+            brightness(&fake),
+            [json!(60.0), json!(40.0)],
+            "answered and asked again before the lamps caught up"
+        );
         d.escalate(2);
         d.apply(State::Working);
         d.escalate(2); // late call for a state that is gone: ignored
