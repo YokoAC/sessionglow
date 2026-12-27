@@ -10,9 +10,9 @@
   let error = $state('')
 
   function save() {
-    // A row without a folder is still being filled in.
-    if (!agg.projects.every((p) => p.path)) return
-    call('set_aggregation', { aggregation: $state.snapshot(agg) }).then(() => (error = ''), (e) => (error = message(e)))
+    // A row without a folder is still being filled in: it waits here, the rest is saved.
+    const { mode, projects } = $state.snapshot(agg)
+    call('set_aggregation', { aggregation: { mode, projects: projects.filter((p) => p.path) } }).then(() => (error = ''), (e) => (error = message(e)))
   }
 
   async function browse(project: Project) {
@@ -58,6 +58,9 @@
             Remove
           </button>
         </div>
+        {#if !project.path}
+          <span class="small muted">Not saved yet: choose a folder.</span>
+        {/if}
         <div class="line">
           {#each choices as lamp (lamp.key)}
             <span class="option">
