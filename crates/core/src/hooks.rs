@@ -4,7 +4,7 @@
 //! uninstall removes exactly the entries that carry our marker.
 
 use std::path::{Path, PathBuf};
-use std::{fs, io};
+use std::{fs, io, io::Write};
 
 use serde_json::{Map, Value, json};
 
@@ -437,7 +437,14 @@ pub fn write(path: &Path, settings: &Value) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(io)?;
     }
-    fs::write(&temp, text).map_err(io)?;
+    let mut file = fs::File::create(&temp).map_err(io)?;
+    // The new file takes the old one's place, and must stay as private as that was.
+    #[cfg(unix)]
+    if let Ok(old) = fs::metadata(path) {
+        file.set_permissions(old.permissions()).map_err(io)?;
+    }
+    file.write_all(text.as_bytes()).map_err(io)?;
+    drop(file);
     fs::rename(&temp, path).map_err(io)
 }
 
@@ -599,6 +606,23 @@ mod tests {
             let mut settings = odd.clone();
             assert!(install(&mut settings, 17360, cli()).is_err(), "{odd}");
         }
+    }
+
+    /// Claude Code's settings may hold keys (`env`): private stays private.
+    #[cfg(unix)]
+    #[test]
+    fn writing_keeps_the_files_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("sessionglow-mode-{}", std::process::id()));
+        let path = dir.join("settings.json");
+        write(&path, &json!({})).unwrap();
+        for mode in [0o600, 0o640] {
+            fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+            write(&path, &json!({ "model": "opus" })).unwrap();
+            let now = fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(now & 0o777, mode);
+        }
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
